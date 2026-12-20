@@ -4,6 +4,15 @@
  "description": "Mess now, meaning later.",
  "start_url": "./",
  "scope": "./",
+ "share_target": {
+  "action": "./",
+  "method": "GET",
+  "params": {
+   "title": "title",
+   "text": "text",
+   "url": "url"
+  }
+ },
  "display": "standalone",
  "background_color": "#FBF8F2",
  "theme_color": "#2A2724",
