@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 
-const VERSION = "0.41.3"; // 업데이트마다 올림
+const VERSION = "0.41.4"; // 업데이트마다 올림
 
 // ── 저장 키 ─────────────────────────────────────────────
 const K = { html: "memo:html:v3", people: "memo:people:v3", prefs: "memo:prefs:v3", blockmeta: "memo:blockmeta:v3", tagmeta: "memo:tagmeta:v3", moodmeta: "memo:moodmeta:v3", bookmarkmeta: "memo:bookmarkmeta:v3", hlmeta: "memo:hlmeta:v3", linkgraph: "memo:linkgraph:v3", templates: "memo:templates:v3", snaps: "memo:snaps:v3", archives: "memo:archives:v1" };
@@ -5057,12 +5057,13 @@ export default function MemoApp() {
     saveFile(name, text); flash("저장됨 (.txt)");
   };
 
+  const nagOn = ready && !saveErr && index.length > 5 && (!lastBackup || (Date.now() - new Date(lastBackup.replace(" ", "T")).getTime()) > 7 * 864e5);
   return (
     <div className={rootCls} style={ST.app} ref={rootRef}>
       <style>{CSS}</style>
 
       <header className="app-chrome app-header" style={ST.header}>
-        <button className="logo-btn" onClick={() => setShowAbout(true)} title="MESSY MEMORY MAP — 소개">
+        <button className="logo-btn wide-only" onClick={() => setShowAbout(true)} title="MESSY MEMORY MAP — 소개">
           <svg width="34" height="26" viewBox="0 0 34 26" aria-label="MESSY MEMORY MAP">
             <rect x="2" y="3" width="8" height="8" rx="2" fill="#FFF176" transform="rotate(-8 6 7)" />
             <rect x="12" y="2" width="8" height="8" rx="2" fill="#A7E8F0" transform="rotate(6 16 6)" />
@@ -5071,6 +5072,7 @@ export default function MemoApp() {
             <rect x="18" y="15" width="8" height="8" rx="2" fill="#FFCBA4" transform="rotate(-6 22 19)" />
           </svg>
         </button>
+        <div className="tabseg">{tabs.list.map((t) => <button key={t.id} className={"tseg" + (t.id === tabs.active ? " on" : "")} onClick={() => switchTab(t.id)} onContextMenu={(e) => { e.preventDefault(); tabMenu(t.id); }} onDoubleClick={() => tabMenu(t.id)} title={`${t.icon} ${t.name} · 길게/두 번 누르면 이름·순서·삭제`}>{t.name}</button>)}<button className="tseg add" onClick={addTab} title="탭 추가" aria-label="탭 추가">＋</button></div>
         <div style={ST.hBtns}>
           <div className={"palseg" + (menuOpen ? " palopen" : "")}>
             {[["pastel", ["#FFF176", "#A7E8F0", "#C5E886", "#F3B0D4", "#FFCBA4"]], ["legacy", ["#FFFF00", "#00FFFF", "#00FF00", "#F050C0", "#FF9838"]]].map(([key, cols]) => (
@@ -5079,11 +5081,11 @@ export default function MemoApp() {
               </button>
             ))}
           </div>
-          <button className="gbtn" onClick={() => { setDigestTab("period"); setDigestRange("today"); setShowDigest(true); }} title="오늘 꽂은 것만 (데일리 로그)">오늘</button>
-          <button className="gbtn" onClick={() => { setDigestTab("period"); setDigestRange("7"); setShowDigest(true); }} title="기간·색별 갈무리 (형광 모아보기는 안의 탭)">갈무리</button>
-          <button className="gbtn mobile-only" onClick={() => setSideOpen((v) => !v)} title="패널 열기/닫기">☰</button>
-          <button className="gbtn" onClick={() => setShowSearch(true)} title="검색 · 결과 목록 (옛 불판·형광 메모까지)">🔎</button>
-          <button className="gbtn" onClick={() => setMenuOpen((v) => !v)} title="메뉴 펼치기/접기">{menuOpen ? "✕" : "⋯"}</button>
+          <button className="ibtn" onClick={() => { setDigestTab("period"); setDigestRange("today"); setShowDigest(true); }} title="오늘 꽂은 것만 (데일리 로그)" aria-label="오늘"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></button>
+          <button className="ibtn" onClick={() => { setDigestTab("period"); setDigestRange("7"); setShowDigest(true); }} title="갈무리 · 기간·색별 (형광 모아보기는 안의 탭)" aria-label="갈무리"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg></button>
+          <button className="ibtn mobile-only" onClick={() => setSideOpen((v) => !v)} title="패널 열기/닫기" aria-label="패널"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <button className="ibtn" onClick={() => setShowSearch(true)} title="검색 · 결과 목록 (옛 불판·형광 메모까지)" aria-label="검색"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg></button>
+          <button className="ibtn" style={{ position: "relative" }} onClick={() => setMenuOpen((v) => !v)} title="메뉴 펼치기/접기" aria-label="메뉴">{menuOpen ? "✕" : <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>}{!menuOpen && nagOn && <span className="ibdot" />}</button>
           {!menuOpen && storeUse && storeUse.pct >= 70 && <span className={"storegauge" + (storeUse.pct >= 85 ? " red" : " warn")} style={{ cursor: "pointer" }} onClick={() => setShowPan(true)} title="저장 공간이 차고 있어요 — 백업 후 불판 갈기를 고려하세요">💽 {Math.round(storeUse.pct)}%</span>}
           {menuOpen && <div className="hmenu-back" onClick={() => setMenuOpen(false)} />}
           {menuOpen && <div className="hmenu" onClick={(e) => { if (e.target.closest("button")) setTimeout(() => setMenuOpen(false), 0); }}>
@@ -5091,6 +5093,7 @@ export default function MemoApp() {
               <span className="savestat" title="자동 저장됨">{saving ? "저장 중…" : lastSaved ? `자동 저장 ${pad(lastSaved.getHours())}:${pad(lastSaved.getMinutes())}` : "—"}</span>
               {storeUse && <span className={"storegauge" + (storeUse.pct >= 85 ? " red" : storeUse.pct >= 70 ? " warn" : "")} title={`저장 공간 ${(storeUse.usage / 1048576).toFixed(1)}MB / ${(storeUse.quota / 1048576).toFixed(0)}MB${storeUse.kind ? " · " + storeUse.kind : ""}`}>💽 {storeUse.pct < 1 ? "<1" : Math.round(storeUse.pct)}%</span>}
             </div>
+            <button className="hm mobile-about" onClick={() => setShowAbout(true)}>ⓘ MESSY MEMORY MAP 소개</button>
             <div className="hmenu-h">파일 · 보관</div>
             <div className="hmenu-g">
               <button className="hm" onClick={() => { const L = [...(ed.current?.querySelectorAll("hr.hr-divider") || [])].filter((h) => !h.getAttribute("data-name") && !h.getAttribute("data-time") && !h.getAttribute("data-tags")); if (!L.length) { flash("이름·시각 없는 맨 구획선이 없어요"); return; } L.forEach((h) => h.classList.add("flash")); setTimeout(() => L.forEach((h) => h.classList.remove("flash")), 1500); if (!window.confirm(`이름·시각·태그가 없는 맨 구획선 ${L.length}개를 글자 선(───────)으로 바꿀까요?\n(붙여넣기로 잘못 생긴 선 정리용 · 직접 그은 맨 선도 같이 바뀌어요 · 직전 스냅샷 저장)`)) return; takeSnapshotHist(true, "맨 구획선 → 글자 선 직전"); L.forEach((h) => { const nx = h.nextSibling; const pv = h.previousSibling; const parts = []; if (pv && !(pv.nodeType === 1 && /^(BR|DIV|HR|TABLE)$/.test(pv.tagName)) && !(pv.nodeType === 3 && /\n$/.test(pv.nodeValue))) parts.push(document.createElement("br")); parts.push(document.createTextNode("───────")); if (nx && !(nx.nodeType === 1 && /^(BR|DIV|HR|TABLE)$/.test(nx.tagName))) parts.push(document.createElement("br")); h.replaceWith(...parts); }); ensureEditableTail(); onInput(); refreshLines?.(); flash(`${L.length}개를 글자 선으로`); }} title="붙여넣기로 생긴 맨 구획선을 그냥 선으로">─ 맨 구획선 → 글자 선</button>
@@ -5289,10 +5292,10 @@ export default function MemoApp() {
               <span className="save-err-btns"><button className="gbtn" onClick={() => backupBundle()}>⤓ 지금 백업</button><button className="gbtn" onClick={() => doSave()}>다시 저장</button></span>
             </div>
           )}
-          {ready && !nagHidden && !saveErr && index.length > 5 && (!lastBackup || (Date.now() - new Date(lastBackup.replace(" ", "T")).getTime()) > 7 * 864e5) && (
-            <div className="backup-nag">
-              <span>💾 {lastBackup ? `마지막 백업 ${Math.floor((Date.now() - new Date(lastBackup.replace(" ", "T")).getTime()) / 864e5)}일 전` : "아직 백업한 적이 없어요"}</span>
-              <span className="save-err-btns"><button className="gbtn" onClick={() => backupBundle()}>⤓ 백업 묶음</button><button className="gbtn" onClick={() => setNagHidden(true)}>나중에</button></span>
+          {nagOn && !nagHidden && (
+            <div className="nagline">
+              <span className="nagdot" /><span style={{ flex: 1 }}>{lastBackup ? `마지막 백업 ${Math.floor((Date.now() - new Date(lastBackup.replace(" ", "T")).getTime()) / 864e5)}일 전` : "백업한 적 없음"}</span>
+              <button className="naglink" onClick={() => backupBundle()}>지금 백업</button><button className="nagx" onClick={() => setNagHidden(true)} aria-label="닫기" title="나중에 (⋯ 위 점은 남아요)">✕</button>
             </div>
           )}
           {carryAsk && (
@@ -5302,7 +5305,6 @@ export default function MemoApp() {
             </div>
           )}
             {Object.keys(tagFilter).length > 0 && <div className="tfbar">🔎 필터 {Object.entries(tagFilter).map(([t, m]) => <button key={t} className={"chipbtn on"} onClick={() => cycleTF(t)}>{m === "hide" ? "⊘" : "◉"} {t[0] === "@" ? t : "#" + t}</button>)}<button className="gbtn" onClick={() => setTagFilter({})}>✕ 해제</button></div>}
-          <div className="tabbar">{tabs.list.map((t) => <button key={t.id} className={"tabb" + (t.id === tabs.active ? " on" : "")} onClick={() => switchTab(t.id)} onContextMenu={(e) => { e.preventDefault(); tabMenu(t.id); }} onDoubleClick={() => tabMenu(t.id)} title="누르면 이 탭 · 길게/두 번 누르면 이름·순서·삭제">{t.icon} {t.name}</button>)}<button className="tabb add" onClick={addTab} title="탭 추가">＋</button></div>
           {!viewOnly && <div className="capturebar">
             <span className="capture-ic">📥</span>
             <input className="capture-in" value={capture} onChange={(e) => setCapture(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); commitCapture(); } }} placeholder="빠른 캡처 — 일단 쏟기 (Enter로 맨 위에)" />
@@ -8229,6 +8231,19 @@ b.md-h[data-h="3"]{ font-size:1.06em; }
 @media (max-width: 700px){ .secbands .sb{ left:8px; } .secbands .sb-big{ left:7px; } }
 .card-mode{ font-size:11px; color:var(--muted); text-align:center; margin:4px 0 2px; }
 .card-typed{ font-size:13px; margin-top:4px; }
+.tabseg{ display:flex; gap:2px; background:var(--bar2); border-radius:9px; padding:3px; margin:0 auto 0 6px; overflow-x:auto; scrollbar-width:none; max-width:56vw; }
+.tseg{ border:none; background:transparent; color:var(--muted); border-radius:7px; padding:5px 13px; font-size:13px; font-family:inherit; cursor:pointer; white-space:nowrap; }
+.tseg.on{ background:var(--paper); color:var(--ink); font-weight:600; box-shadow:0 0 0 1px var(--line); }
+.tseg.add{ padding:5px 9px; }
+.ibtn{ width:36px; height:36px; border:none; background:transparent; color:var(--ink); border-radius:8px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; padding:0; font-size:16px; }
+.ibtn:hover{ background:color-mix(in srgb, var(--ink) 7%, transparent); }
+.ibdot{ position:absolute; top:7px; right:6px; width:7px; height:7px; border-radius:50%; background:var(--accent); }
+.nagline{ display:flex; align-items:center; gap:8px; padding:3px 6px 3px 14px; font-size:12px; color:var(--muted); border-bottom:1px solid var(--line); }
+.nagdot{ width:6px; height:6px; border-radius:50%; background:var(--accent); }
+.naglink{ border:none; background:none; color:var(--accent); font-weight:600; font-size:12px; cursor:pointer; font-family:inherit; padding:4px 6px; }
+.nagx{ border:none; background:none; color:var(--muted); cursor:pointer; font-size:12px; width:28px; height:28px; }
+.mobile-about{ display:none; }
+@media (max-width: 700px){ .wide-only{ display:none !important; } .mobile-about{ display:block; } }
 .tabbar{ display:flex; gap:4px; padding:4px 10px 0; overflow-x:auto; scrollbar-width:none; border-bottom:1px solid var(--line); }
 .tabbar::-webkit-scrollbar{ display:none; }
 .tabb{ border:1px solid var(--line); border-bottom:none; background:transparent; color:var(--muted); font-size:12.5px; padding:4px 12px; border-radius:8px 8px 0 0; cursor:pointer; white-space:nowrap; font-family:inherit; }
