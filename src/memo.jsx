@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 
-const VERSION = "0.41.4"; // 업데이트마다 올림
+const VERSION = "0.42.0"; // 업데이트마다 올림
 
 // ── 저장 키 ─────────────────────────────────────────────
 const K = { html: "memo:html:v3", people: "memo:people:v3", prefs: "memo:prefs:v3", blockmeta: "memo:blockmeta:v3", tagmeta: "memo:tagmeta:v3", moodmeta: "memo:moodmeta:v3", bookmarkmeta: "memo:bookmarkmeta:v3", hlmeta: "memo:hlmeta:v3", linkgraph: "memo:linkgraph:v3", templates: "memo:templates:v3", snaps: "memo:snaps:v3", archives: "memo:archives:v1" };
@@ -198,6 +198,12 @@ async function fetchSocial(url0) {
 // 밖에서 온 글의 맨줄 구분선(---, ***, ___, ===, - - -) → 그냥 글자 선. MMM 구획선은 앱에서 그은 것만
 const isMMMText = (t) => /⟦|◷|<!-- MMM:meta|\[!quote\]|\[[ x>]\]\{/.test(t || "");
 const plainRules = (t) => isMMMText(t) ? t : (t || "").replace(/(^|\n)[ \t]*(?:-{3,}|\*{3,}|_{3,}|={3,}|(?:- ){2,}-|(?:\* ){2,}\*)[ \t]*(?=\n|$)/g, "$1───────");
+// 표 칸 위치 지도: grid[r][c] = 그 자리를 차지한 셀 (합친 칸 포함)
+function tableGrid(t) {
+  const rows = [...t.querySelectorAll("tr")].filter((r) => r.closest("table") === t); const grid = rows.map(() => []);
+  rows.forEach((tr, r) => { let c = 0; [...tr.children].forEach((cell) => { while (grid[r][c]) c++; const cs = +cell.getAttribute("colspan") || 1, rs = +cell.getAttribute("rowspan") || 1; for (let i = 0; i < rs && r + i < rows.length; i++) for (let j = 0; j < cs; j++) grid[r + i][c + j] = cell; c += cs; }); });
+  return { rows, grid, width: Math.max(0, ...grid.map((g) => g.length)) };
+}
 function htmlToMd(html) {
   const doc = new DOMParser().parseFromString(html, "text/html");
   const BLK = /^(UL|OL|TABLE|PRE|BLOCKQUOTE|H[1-6]|P|DIV|HR|SECTION|ARTICLE|MAIN|HEADER|FOOTER|LI|FIGURE)$/;
@@ -421,6 +427,8 @@ export default function MemoApp() {
   const [panel, setPanel] = useState("all");
   const [palette, setPalette_] = useState("pastel");
   const [dark, setDark] = useState(false);
+  const [tone, setTone] = useState(() => { try { return localStorage.getItem("mmm:tone") || "base"; } catch { return "base"; } });
+  const pickTone = (t) => { if (t === "night") { setDark(true); } else { setDark(false); setTone(t); try { localStorage.setItem("mmm:tone", t); } catch {} } };
   const [split, setSplit] = useState(0.55); // 에디터 비율
   const [splitLocked, setSplitLocked] = useState(false);
   const [lastSaved, setLastSaved] = useState(null);
@@ -1595,26 +1603,34 @@ export default function MemoApp() {
   };
   useEffect(() => { const e0 = ed.current; if (!e0) return; const h = (ev) => { if (/^delete/.test(ev.inputType || "") && guardRangeDelete()) ev.preventDefault(); }; e0.addEventListener("beforeinput", h); return () => e0.removeEventListener("beforeinput", h); }, [ready]); // eslint-disable-line
   // 메뉴: 불릿·번호·인용 (여러 줄이면 줄마다, 이미 있으면 떼기) · 코드
+  const lineStartsIn = (r0) => {
+    const out = []; const seen = new Set(); const key = (c, o) => { const n = c.nodeType === 1 ? c.childNodes[o] || c : c; if (!n.__mmk) n.__mmk = Math.random().toString(36).slice(2); return n.__mmk + ":" + (c.nodeType === 1 ? "e" : o); };
+    const add = (rr) => { const ls = lineStartRange(rr); if (!ls) return; const k = key(ls.startContainer, ls.startOffset); if (seen.has(k)) return; seen.add(k); out.push([ls.startContainer, ls.startOffset]); };
+    add(r0.cloneRange());
+    if (!r0.collapsed) { const tw = document.createTreeWalker(ed.current, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, { acceptNode: (n) => (n.nodeType === 1 ? (n.getAttribute?.("contenteditable") === "false" ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) : (n.nodeValue.replace(/[\s\u200b\u00a0]/g, "") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP)) }); let n; while ((n = tw.nextNode())) { if (!r0.intersectsNode(n)) continue; if (n.parentElement?.closest('[contenteditable="false"]') && n.nodeType === 3) continue; const rr = document.createRange(); if (n.nodeType === 3) rr.setStart(n, 0); else rr.setStartBefore(n); rr.collapse(true); add(rr); } }
+    return out;
+  };
   const actList = (kind) => {
     ed.current?.focus(); const sl0 = window.getSelection(); let r0 = (sl0?.rangeCount && ed.current.contains(sl0.anchorNode)) ? sl0.getRangeAt(0).cloneRange() : restoreSel(); if (!r0) { flash("넣을 자리를 먼저 눌러주세요"); return; }
     if (kind === "code") {
       if (r0.collapsed) { const c = document.createElement("code"); c.className = "md-code"; c.textContent = "코드"; r0.insertNode(c); const rr = document.createRange(); rr.selectNodeContents(c); sl0.removeAllRanges(); sl0.addRange(rr); onInput(); return; }
       try { const c = document.createElement("code"); c.className = "md-code"; c.appendChild(r0.extractContents()); r0.insertNode(c); onInput(); } catch { flash("한 줄 안에서만 코드로 바꿀 수 있어요"); } return;
     }
-    const pts = []; const ls = lineStartRange(r0.cloneRange()); if (ls) pts.push([ls.startContainer, ls.startOffset]);
-    if (!r0.collapsed) { const tw = document.createTreeWalker(ed.current, NodeFilter.SHOW_ELEMENT); let n; while ((n = tw.nextNode())) { if (n.tagName !== "BR" || !r0.intersectsNode(n)) continue; const par = n.parentNode; const idx = [...par.childNodes].indexOf(n) + 1; try { if (r0.comparePoint(par, idx) !== 0) continue; } catch { continue; } const nx = par.childNodes[idx]; if (!nx || (nx.nodeType === 1 && /^(BR|HR|DIV|TABLE)$/.test(nx.tagName))) continue; pts.push([par, idx]); } }
+    const pts = lineStartsIn(r0);
     const firstMk = (c, o) => { let n = c.nodeType === 1 ? c.childNodes[o] : null; while (n && n.nodeType === 3 && !n.nodeValue.replace(/[\s\u200b]/g, "")) n = n.nextSibling; return n; };
-    const has = (c, o) => { const n = c.nodeType === 1 ? firstMk(c, o) : null; if (kind === "ol") { const t = c.nodeType === 3 ? c.nodeValue.slice(o) : (n && n.nodeType === 3 ? n.nodeValue : ""); return /^\d{1,3}[.)] /.test(t); } return !!(n && n.nodeType === 1 && n.classList?.contains("md-" + (kind === "ul" ? "ul" : "q"))); };
+    const has = (c, o) => { const n = c.nodeType === 1 ? firstMk(c, o) : (c.nodeType === 3 && !c.nodeValue.slice(o).trim() ? c.nextSibling : null); if (kind === "ck") return !!(n && n.nodeType === 1 && n.getAttribute?.("data-anchor") === "check"); if (kind === "ol") { const t = c.nodeType === 3 ? c.nodeValue.slice(o) : (n && n.nodeType === 3 ? n.nodeValue : ""); return /^\d{1,3}[.)] /.test(t); } return !!(n && n.nodeType === 1 && n.classList?.contains("md-" + (kind === "ul" ? "ul" : "q"))); };
     const remove = pts.length && has(pts[0][0], pts[0][1]);
     pts.slice().reverse().forEach(([c, o], ri) => {
       const i = pts.length - 1 - ri;
       if (remove) {
         if (kind === "ol") { const tn = c.nodeType === 3 ? c : firstMk(c, o); if (tn && tn.nodeType === 3) tn.nodeValue = tn.nodeValue.replace(/^\s*\d{1,3}[.)] /, ""); return; }
+        if (kind === "ck") { const n = firstMk(c, o); if (n && n.nodeType === 1 && n.getAttribute?.("data-anchor") === "check") { const nx = n.nextSibling; n.remove(); if (nx && nx.nodeType === 3) nx.nodeValue = nx.nodeValue.replace(/^ /, ""); } return; }
         const n = firstMk(c, o); if (n && n.nodeType === 1 && n.classList?.contains("md-mk")) { const nx = n.nextSibling; n.remove(); if (nx && nx.nodeType === 3) nx.nodeValue = nx.nodeValue.replace(/^ /, ""); }
         return;
       }
       if (has(c, o)) return;
       const r = document.createRange(); r.setStart(c, o); r.collapse(true);
+      if (kind === "ck") { const chip = buildChip("check", "todo", { "data-created": nowStamp(), "data-done": "0", "data-checked": "" }); renderCheckChip(chip); const sp = document.createTextNode(" "); r.insertNode(sp); r.insertNode(chip); return; }
       if (kind === "ol") r.insertNode(document.createTextNode(`${i + 1}. `));
       else { const tx = document.createTextNode(" "); r.insertNode(tx); r.insertNode(mkSpan(kind === "ul" ? "ul" : "q")); }
     });
@@ -1622,8 +1638,7 @@ export default function MemoApp() {
   };
   const indentLines = (d) => {
     ed.current?.focus(); const sl0 = window.getSelection(); const r0 = (sl0?.rangeCount && ed.current.contains(sl0.anchorNode)) ? sl0.getRangeAt(0).cloneRange() : restoreSel(); if (!r0) return;
-    const pts = []; const ls = lineStartRange(r0.cloneRange()); if (ls) pts.push([ls.startContainer, ls.startOffset]);
-    if (!r0.collapsed) { const tw = document.createTreeWalker(ed.current, NodeFilter.SHOW_ELEMENT); let n; while ((n = tw.nextNode())) { if (n.tagName !== "BR" || !r0.intersectsNode(n)) continue; const par = n.parentNode; const idx = [...par.childNodes].indexOf(n) + 1; try { if (r0.comparePoint(par, idx) !== 0) continue; } catch { continue; } const nx = par.childNodes[idx]; if (!nx || (nx.nodeType === 1 && /^(BR|HR|DIV|TABLE)$/.test(nx.tagName))) continue; pts.push([par, idx]); } }
+    const pts = lineStartsIn(r0);
     pts.slice().reverse().forEach(([c, o]) => {
       let n = c.nodeType === 1 ? c.childNodes[o] : null; while (n && n.nodeType === 3 && !n.nodeValue.replace(/[\s\u200b]/g, "")) n = n.nextSibling;
       if (n && n.nodeType === 1 && (n.classList?.contains("md-ul") || n.classList?.contains("md-ind"))) { const v = Math.max(0, Math.min(6, (+n.getAttribute("data-ind") || 0) + d)); if (v === 0 && n.classList.contains("md-ind")) n.remove(); else n.setAttribute("data-ind", String(Math.min(v, n.classList.contains("md-ul") ? 4 : 6))); return; }
@@ -2091,7 +2106,17 @@ export default function MemoApp() {
   const tableAct = (cell, act) => {
     setTableMenu(false); if (!cell || !cell.isConnected) return; const tr = cell.parentElement; const t = cell.closest("table"); const col = [...tr.children].indexOf(cell);
     const blank = (tag) => { const c = document.createElement(tag); c.appendChild(document.createElement("br")); return c; };
-    if (act === "rowBelow" || act === "rowAbove") { const nr = document.createElement("tr"); [...tr.children].forEach(() => nr.appendChild(blank("td"))); if (act === "rowAbove" && tr.parentElement.firstElementChild !== tr) tr.before(nr); else tr.after(nr); putCaretIn(nr.children[Math.max(0, col)], false); }
+    if (act === "mergeRight" || act === "mergeDown" || act === "split") {
+      const G = tableGrid(t); const r0 = G.rows.indexOf(tr); const c0 = G.grid[r0].indexOf(cell); const cs = +cell.getAttribute("colspan") || 1, rs = +cell.getAttribute("rowspan") || 1;
+      const take = (o) => { const has = (o.textContent || "").trim() || o.querySelector("[data-anchor],img"); if (has) { if ((cell.textContent || "").trim()) cell.appendChild(document.createTextNode(" ")); while (o.firstChild) { const x = o.firstChild; if (x.nodeName === "BR" && !x.nextSibling) { x.remove(); continue; } cell.appendChild(x); } } o.remove(); };
+      if (act === "mergeRight") { const o = G.grid[r0][c0 + cs]; if (!o || G.grid[r0].indexOf(o) !== c0 + cs || G.rows.indexOf(o.parentElement) !== r0 || (+o.getAttribute("rowspan") || 1) !== rs) { flash("오른쪽에 높이가 같은 칸이 있어야 합쳐져요"); return; } cell.setAttribute("colspan", String(cs + (+o.getAttribute("colspan") || 1))); take(o); flash("칸을 합쳤어요 (마크다운: ||)"); }
+      if (act === "mergeDown") { const rowB = G.grid[r0 + rs]; const o = rowB && rowB[c0]; if (!o || rowB.indexOf(o) !== c0 || G.rows.indexOf(o.parentElement) !== r0 + rs || (+o.getAttribute("colspan") || 1) !== cs) { flash("아래에 너비가 같은 칸이 있어야 합쳐져요"); return; } if (r0 === 0 && cell.tagName === "TH") { flash("머리줄은 아래로 못 합쳐요"); return; } cell.setAttribute("rowspan", String(rs + (+o.getAttribute("rowspan") || 1))); take(o); flash("칸을 합쳤어요 (마크다운: ^^)"); }
+      if (act === "split") { if (cs === 1 && rs === 1) { flash("합친 칸이 아니에요"); return; } const tag = cell.tagName.toLowerCase(); cell.removeAttribute("colspan"); cell.removeAttribute("rowspan");
+        for (let i = 0; i < rs; i++) { const row = G.rows[r0 + i]; if (!row) break; const startJ = i === 0 ? 1 : 0; let ref = null; for (let c = c0 + cs; c < G.width; c++) { const x = G.grid[r0 + i][c]; if (x && x.parentElement === row && G.grid[r0 + i].indexOf(x) === c) { ref = x; break; } } for (let j = startJ; j < cs; j++) { const nc = blank(i === 0 ? tag : "td"); if (i === 0) { let after = cell; for (let k = 1; k < j; k++) after = after.nextElementSibling || after; after.after(nc); } else row.insertBefore(nc, ref); } }
+        flash("칸을 나눴어요"); }
+      onInput(); return;
+    }
+    if (act === "rowBelow" || act === "rowAbove") { const nr = document.createElement("tr"); const gw = tableGrid(t).width || tr.children.length; for (let k = 0; k < gw; k++) nr.appendChild(blank("td")); if (act === "rowAbove" && tr.parentElement.firstElementChild !== tr) tr.before(nr); else tr.after(nr); putCaretIn(nr.children[Math.max(0, col)], false); }
     if (act === "colRight") { t.querySelectorAll("tr").forEach((r, i) => { const ref = r.children[col]; const nc = blank(r.firstElementChild?.tagName === "TH" ? "th" : "td"); if (ref) ref.after(nc); else r.appendChild(nc); }); putCaretIn(tr.children[col + 1], false); }
     if (act === "delRow") { if (t.querySelectorAll("tr").length <= 1) return tableAct(cell, "delTable"); const first = tr.parentElement.firstElementChild === tr; const nx = tr.nextElementSibling; tr.remove(); if (first && nx) [...nx.children].forEach((c) => { const th = document.createElement("th"); while (c.firstChild) th.appendChild(c.firstChild); c.replaceWith(th); }); }
     if (act === "delCol") { if (tr.children.length <= 1) return tableAct(cell, "delTable"); t.querySelectorAll("tr").forEach((r) => r.children[col]?.remove()); }
@@ -4045,8 +4070,9 @@ export default function MemoApp() {
       if (tag === "TABLE") {
         const rows = [...n.querySelectorAll("tr")].filter((r) => r.closest("table") === n);
         const cell = (c) => (serialize(c).replace(/\n+$/, "").replace(/\n/g, "<br>").replace(/\|/g, "\\|").trim() || " ");
-        const L = rows.map((r) => "| " + [...r.children].map(cell).join(" | ") + " |");
-        if (L.length) L.splice(1, 0, "| " + Array(rows[0].children.length).fill("---").join(" | ") + " |");
+        const G = tableGrid(n);
+        const L = G.grid.map((g, ri) => { let line = "|"; for (let c = 0; c < G.width; c++) { const o = g[c]; if (!o) { line += "   |"; continue; } const top = G.rows.indexOf(o.parentElement); const left = g.indexOf(o); if (top !== ri) line += " ^^ |"; else if (left !== c) line += "|"; else line += " " + cell(o) + " |"; } return line; });
+        if (L.length) L.splice(1, 0, "| " + Array(G.width).fill("---").join(" | ") + " |");
         out += (out && !out.endsWith("\n") ? "\n" : "") + L.join("\n") + "\n"; return;
       }
       if ((tag === "B" || tag === "STRONG") && n.getAttribute("data-h")) { out += (out && !out.endsWith("\n") ? "\n" : "") + "#".repeat(+n.getAttribute("data-h") || 1) + " " + inner; return; }
@@ -4582,10 +4608,16 @@ export default function MemoApp() {
     h = h.replace(/(^|\n)((?:[ \t]*\|[^\n]*\|[ \t]*(?:\n|$)){2,})/g, (all, pre, blk) => {
       const rows = blk.replace(/\n$/, "").split("\n").map((r) => r.trim());
       if (!/^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(rows[1] || "")) return all;
-      const split = (r) => r.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim().replace(/&lt;br&gt;/g, "<br>"));
-      const head = split(rows[0]); const nc = head.length; const cell = (t, c) => `<${t}>${c || "<br>"}</${t}>`;
-      return pre + `<table class="md-table"><tbody><tr>${head.map((c) => cell("th", c)).join("")}</tr>${rows.slice(2).map(split).map((r) => `<tr>${Array.from({ length: nc }, (_, i) => cell("td", r[i] || "")).join("")}</tr>`).join("")}</tbody></table>`;
+      const split = (r) => r.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => (c === "" ? null : c.trim().replace(/&lt;br&gt;/g, "<br>")));
+      const head = split(rows[0]); const nc = head.length;
+      const body = [head, ...rows.slice(2).map(split)];
+      // 칸 모델: null = 왼쪽 칸이 이어짐(||), "^^" = 위 칸이 이어짐
+      const cells = body.map((r, ri) => { const out = []; for (let ci = 0; ci < nc; ci++) { const v = r[ci]; if (v === null && ci > 0 && out.length) { const prev = [...out].reverse().find((x) => !x.skip); if (prev) { prev.cs++; out.push({ skip: true }); continue; } } if (v === "^^" && ri > 0) { out.push({ up: true, ci }); continue; } out.push({ t: ri === 0 ? "th" : "td", v: v || "", cs: 1, rs: 1, ci }); } return out; });
+      cells.forEach((r, ri) => r.forEach((x) => { if (!x.up) return; for (let k = ri - 1; k >= 0; k--) { const o = cells[k].find((y) => y.ci === x.ci && !y.skip && !y.up); if (o) { o.rs++; break; } if (!cells[k].find((y) => y.ci === x.ci && y.up)) break; } x.skip = true; }));
+      const td = (x) => `<${x.t}${x.cs > 1 ? ` colspan="${x.cs}"` : ""}${x.rs > 1 ? ` rowspan="${x.rs}"` : ""}>${x.v || "<br>"}</${x.t}>`;
+      return pre + `<table class="md-table"><tbody>${cells.map((r) => `<tr>${r.filter((x) => !x.skip).map(td).join("")}</tr>`).join("")}</tbody></table>` + (/\n$/.test(blk) ? "\u2060TBLNL\u2060" : "");
     });
+    h = h.replace(/\u2060TBLNL\u2060(?=(?:\*{3,}|={3,}|_{3,}|-{3,}|- - -|~{3,})[ \t]*(?:[^\n]*)(?:\n|$))/g, "\n").replace(/\u2060TBLNL\u2060/g, "");
     // 제목: "# " ~ "### " (태그 #이름 은 띄어쓰기 없음이라 안 겹침)
     h = h.replace(/(^|\n)(#{1,6}) ([^\n]+)/g, (_, pre, hs, t) => `${pre}<b class="md-h" data-h="${hs.length}">${t}</b>`);
     // 선: ***, ___, - - -, ---, ===  (+ 이름 #태그 ◷시각)  — 다른 변환보다 먼저
@@ -5035,7 +5067,7 @@ export default function MemoApp() {
   // 아웃라인: 문서 순서의 블럭·북마크 (index는 이미 문서순)
   const outlineItems = index.filter((a) => a.type === "block" || a.type === "bookmark");
   const shown = panel === "all" ? index : index.filter((a) => a.type === panel && a.role !== "close");
-  const rootCls = `memoroot pal-${palette} ${dark ? "mode-dark" : "mode-light"}${mobileSplit ? " force-split" : ""}`;
+  const rootCls = `memoroot pal-${palette} ${dark ? "mode-dark" : "mode-light"} tone-${tone}${mobileSplit ? " force-split" : ""}`;
 
   // collect 모아보기 대상
   const collectItems = collect ? [...index.filter((a) => a.type === collect.type && a.label === collect.label), ...noteTagItems.filter((a) => a.type === collect.type && a.label === collect.label)] : [];
@@ -5125,7 +5157,7 @@ export default function MemoApp() {
             <div className="hmenu-g">
               <button className="hm" onClick={() => { setCopyPlain((v) => !v); flash(copyPlain ? "복사: 형광 메모를 각주로 같이" : "복사: 화면에 보이는 그대로 (굵게·색은 유지)"); }} title="복사할 때 형광 메모 각주를 붙일지">{copyPlain ? "⧉ 복사: 보이는 그대로" : "⧉ 복사: 메모 각주 포함"}</button>
               <button className="hm" onClick={() => setViewOnly((v) => !v)} title="보기 전용: 안 쓰고 읽기만 (키보드 안 뜸)">{viewOnly ? "✎ 쓰기로" : "👁 보기 전용"}</button>
-              <button className="hm" onClick={() => setDark((d) => !d)} title="다크모드">{dark ? "☀ 밝게" : "☾ 어둡게"}</button>
+              <div className="hm tonepick" title="화면 색">색 {[["base", "기본"], ["ink", "먹"], ["night", "밤"]].map(([k, l]) => <button key={k} className={"hm-chip" + ((k === "night" ? dark : !dark && tone === k) ? " on" : "")} style={{ textDecoration: "none" }} onClick={(e) => { e.stopPropagation(); pickTone(k); }}>{l}</button>)}</div>
               <span className="hm-row"><span className="hm-k">⊟ 다 접기/펴기</span><button className="gbtn" onClick={() => foldAllBlocks("block")}>블럭</button><button className="gbtn" onClick={() => foldAllBlocks("scrap")}>📎 접기</button><button className="gbtn" onClick={() => foldAllBlocks("all")}>둘 다</button></span>
               <button className="hm mobile-only" onClick={() => setMobileSplit((v) => !v)} title="좌우 동시배치 ↔ 서랍">{mobileSplit ? "⿻ 패널 서랍으로" : "⿴ 패널 나란히"}</button>
               <button className="hm" onClick={() => setShowCheat(true)} title="마크다운 설명">? 쓰는 법</button>
@@ -5195,6 +5227,7 @@ export default function MemoApp() {
             <button className="menu-i" onClick={() => actList("ol")}>1. 번호 목록 <span className="menu-k">한 번 더 누르면 떼기</span></button>
             <button className="menu-i" onClick={() => actList("q")}>▍ 인용 <span className="menu-k">줄 맨 앞</span></button>
             <button className="menu-i" onClick={() => actList("code")}>` 코드 <span className="menu-k">고른 글자를 코드 글씨로</span></button>
+            <button className="menu-i" onClick={() => actList("ck")}>☐ 체크 목록 <span className="menu-k">고른 줄마다 체크 · 다시 누르면 떼기</span></button>
             <button className="menu-i" onClick={() => indentLines(1)}>→ 들여쓰기 <span className="menu-k">불릿은 한 단계 안으로 · 여러 줄 가능</span></button>
             <button className="menu-i" onClick={() => indentLines(-1)}>← 내어쓰기</button>
             <button className="menu-i" onClick={actKimchil}>▮ 김칠 <span className="menu-k">눌러야 보임 · ||글||</span></button>
@@ -5798,7 +5831,7 @@ export default function MemoApp() {
       {tableMenu && <div className="overlay" onClick={() => setTableMenu(false)}><div className="peditor" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 360 }}>
         <div className="pehead"><b>▦ 표</b><span style={{ fontSize: 11, color: "var(--muted)" }}>누른 칸 기준</span></div>
         <div className="pebody"><div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-          {[["rowBelow", "＋ 아래에 줄"], ["rowAbove", "＋ 위에 줄"], ["colRight", "＋ 오른쪽에 칸"], ["delRow", "− 이 줄 지우기"], ["delCol", "− 이 칸(세로) 지우기"], ["copy", "⧉ 마크다운으로 복사"], ["delTable", "✕ 표 지우기"]].map(([k, l]) => <button key={k} className="gbtn" onClick={() => tableAct(tableCellRef.current, k)}>{l}</button>)}
+          {[["rowBelow", "＋ 아래에 줄"], ["rowAbove", "＋ 위에 줄"], ["colRight", "＋ 오른쪽에 칸"], ["mergeRight", "⇥ 오른쪽 칸과 합치기"], ["mergeDown", "⤓ 아래 칸과 합치기"], ["split", "⊞ 합친 칸 나누기"], ["delRow", "− 이 줄 지우기"], ["delCol", "− 이 칸(세로) 지우기"], ["copy", "⧉ 마크다운으로 복사"], ["delTable", "✕ 표 지우기"]].map(([k, l]) => <button key={k} className="gbtn" onClick={() => tableAct(tableCellRef.current, k)}>{l}</button>)}
         </div><div className="tidy-sub" style={{ marginTop: 8 }}>칸 안에선 Tab = 다음 칸, Enter = 칸 안 줄바꿈</div></div>
         <div className="pefoot"><button className="gbtn" onClick={() => setTableMenu(false)}>닫기</button></div>
       </div></div>}
@@ -7728,6 +7761,9 @@ const CSS = `
 * { box-sizing: border-box; }
 .memoroot { --accent:#C4785A; font-family:'Iowan Old Style','Apple SD Gothic Neo','Noto Serif KR',Georgia,serif; }
 .memoroot.mode-light { --paper:#F6F3EC; --bar:#FBF9F3; --bar2:#F1ECE0; --ink:#2A2724; --muted:#8A8172; --line:#DDD6C7; --chip-bg:#EFE7D6; --field:#ffffff; }
+.memoroot.mode-light.tone-ink { --paper:#F5F5F2; --bar:#FAFAF8; --bar2:#EAEBEF; --ink:#1F2430; --muted:#666B7A; --line:#D9DBE2; --chip-bg:#E4E6ED; --field:#ffffff; --accent:#3A4FA0; }
+.memoroot.mode-dark { --accent:#E39A6C; }
+.tonepick{ display:flex; align-items:center; gap:4px; cursor:default; }
 .memoroot.mode-dark { --paper:#1E1B18; --bar:#26221E; --bar2:#221E1A; --ink:#E7E0D4; --muted:#9A9182; --line:#3A342D; --chip-bg:#332D26; --field:#2A2622; }
 .pal-pastel { --h1:#FFF176; --h2:#A7E8F0; --h3:#C5E886; --h4:#F3B0D4; --h5:#FFCBA4; --f1:#2A2724; --f2:#C0392B; --f3:#2E7D4F; --f4:#2662B0; --f5:#7E3F98; --f1ink:#2A2724; --f2ink:#C0392B; --f3ink:#2E7D4F; --f4ink:#2662B0; --f5ink:#7E3F98; }
 .pal-pastel.mode-dark { --f1:#E7E0D4; --f2:#F0837A; --f3:#7ECCA0; --f4:#7FB4EC; --f5:#C79BDD; }
@@ -8252,7 +8288,9 @@ b.md-h[data-h="3"]{ font-size:1.06em; }
 .md-ind{ display:inline-block; user-select:none; }
 .md-ind[data-ind="1"]{ width:1.2em; } .md-ind[data-ind="2"]{ width:2.4em; } .md-ind[data-ind="3"]{ width:3.6em; } .md-ind[data-ind="4"]{ width:4.8em; } .md-ind[data-ind="5"]{ width:6em; } .md-ind[data-ind="6"]{ width:7.2em; }
 .md-mk{ display:inline-block; user-select:none; color:var(--muted); }
-.md-ul{ width:1.1em; text-align:center; font-weight:700; }
+.md-ul{ width:1.1em; text-align:center; font-weight:700; position:relative; color:transparent !important; }
+.md-ul::before{ content:"•"; position:absolute; left:0; right:0; top:0; text-align:center; color:var(--ink); }
+.md-ul[data-ind="1"]::before{ content:"◦"; } .md-ul[data-ind="2"]::before{ content:"▪"; font-size:0.75em; top:0.2em; } .md-ul[data-ind="3"]::before{ content:"▫"; font-size:0.8em; top:0.15em; } .md-ul[data-ind="4"]::before{ content:"‣"; }
 .md-ul[data-ind="1"]{ margin-left:1.2em; } .md-ul[data-ind="2"]{ margin-left:2.4em; } .md-ul[data-ind="3"]{ margin-left:3.6em; } .md-ul[data-ind="4"]{ margin-left:4.8em; }
 .md-q{ color:color-mix(in srgb, var(--accent) 60%, transparent); width:0.8em; }
 code.md-code{ font-family:var(--mono, ui-monospace, monospace); font-size:0.88em; background:color-mix(in srgb, var(--muted) 14%, transparent); padding:0 4px; border-radius:4px; }
