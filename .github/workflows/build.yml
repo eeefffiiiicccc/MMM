@@ -1,0 +1,39 @@
+name: MMM 빌드·배포
+# src/ 안(앱 원본)이 바뀌면 자동으로 index.html·sw.js·manifest를 새로 만들어 저장소 맨 위에 올림
+# → GitHub Pages가 그걸 그대로 보여줌. 손으로 index.html 올릴 일 없음.
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", ".github/workflows/build.yml"]
+  workflow_dispatch: {}
+permissions:
+  contents: write
+concurrency:
+  group: mmm-build
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 빌드
+        working-directory: src
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+      - name: 결과를 맨 위로 복사
+        run: |
+          cp src/site/index.html src/site/sw.js src/site/manifest.webmanifest .
+          [ -f icon-192.png ] || cp src/site/icon-192.png . 2>/dev/null || true
+          [ -f icon-512.png ] || cp src/site/icon-512.png . 2>/dev/null || true
+          touch .nojekyll
+      - name: 바뀐 게 있으면 커밋
+        run: |
+          VER=$(grep -oP 'const VERSION = "\K[^"]+' src/memo.jsx)
+          git config user.name "mmm-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html sw.js manifest.webmanifest .nojekyll icon-192.png icon-512.png
+          git diff --cached --quiet && echo "바뀐 것 없음" || (git commit -m "v$VER 자동 빌드" && git push)

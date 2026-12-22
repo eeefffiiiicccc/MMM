@@ -1,0 +1,9 @@
+{
+  "name": "mmm-build",
+  "private": true,
+  "scripts": {
+    "build": "esbuild standalone/entry.jsx --bundle --format=iife --jsx=automatic --minify --outfile=standalone/app.js && node standalone/build_html.mjs && node standalone/build_site.mjs"
+  },
+  "dependencies": { "react": "19.2.8", "react-dom": "19.2.8" },
+  "devDependencies": { "esbuild": "0.28.2" }
+}
