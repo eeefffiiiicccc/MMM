@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 
-const VERSION = "0.41.0"; // 업데이트마다 올림
+const VERSION = "0.41.1"; // 업데이트마다 올림
 
 // ── 저장 키 ─────────────────────────────────────────────
 const K = { html: "memo:html:v3", people: "memo:people:v3", prefs: "memo:prefs:v3", blockmeta: "memo:blockmeta:v3", tagmeta: "memo:tagmeta:v3", moodmeta: "memo:moodmeta:v3", bookmarkmeta: "memo:bookmarkmeta:v3", hlmeta: "memo:hlmeta:v3", linkgraph: "memo:linkgraph:v3", templates: "memo:templates:v3", snaps: "memo:snaps:v3", archives: "memo:archives:v1" };
@@ -3599,8 +3599,13 @@ export default function MemoApp() {
   useEffect(() => { if (!ready || openedAt.current) return; openedAt.current = true; const t = setTimeout(() => { try { jumpLastEdit(true); } catch {} }, 700); return () => clearTimeout(t); }, [ready]); // eslint-disable-line
   // 구획 왼쪽 띠: 선 아래 구간을 한 덩어리로 (화면에만 그림, 글에는 안 들어감)
   const bandsRef = useRef(null); const bandsRaf = useRef(0);
-  const [bandsOn, setBandsOn0] = useState(() => { try { return localStorage.getItem("mmm:bands") !== "0"; } catch { return true; } });
-  const setBandsOn = (v) => { setBandsOn0(v); try { localStorage.setItem("mmm:bands", v ? "1" : "0"); } catch {} };
+  // 구획 표시: off | band(태그색 띠) | shade(번갈아 바탕) | both
+  const [bandMode, setBandMode0] = useState(() => { try { const v = localStorage.getItem("mmm:bands"); return v === "0" ? "off" : v && v !== "1" ? v : "both"; } catch { return "both"; } });
+  const setBandMode = (v) => { setBandMode0(v); try { localStorage.setItem("mmm:bands", v); } catch {} };
+  const [shadeLv, setShadeLv0] = useState(() => { try { return +localStorage.getItem("mmm:shade") || 4; } catch { return 4; } });
+  const setShadeLv = (v) => { setShadeLv0(v); try { localStorage.setItem("mmm:shade", String(v)); } catch {} };
+  const bandsOn = bandMode !== "off"; const setBandsOn = (v) => setBandMode(v ? "both" : "off");
+  const secTag = (hr, stop) => { const own = (hr.getAttribute("data-tags") || "").split(/[\s,]+/).map((x) => x.replace(/^#/, "")).filter(Boolean)[0]; if (own) return own; for (let x = hr.nextSibling; x && x !== stop; x = x.nextSibling) { if (x.nodeType !== 1) continue; const c = x.getAttribute?.("data-anchor") === "tag" ? x : x.querySelector?.('[data-anchor="tag"]'); if (c) return c.getAttribute("data-label"); } return ""; };
   const drawBands = () => {
     const box = bandsRef.current, e = ed.current; if (!box || !e) return;
     if (!bandsOn) { box.innerHTML = ""; return; }
@@ -3608,14 +3613,15 @@ export default function MemoApp() {
     box.style.top = (er.top - wr.top) + "px"; box.style.left = (er.left - wr.left) + "px"; box.style.width = er.width + "px"; box.style.height = er.height + "px";
     const kids = [...e.children].filter((x) => x.classList.contains("hr-divider") || x.classList.contains("daybreak"));
     const last = e.lastChild; let endY = last ? (last.nodeType === 1 ? last.getBoundingClientRect().bottom : (() => { const r = document.createRange(); r.selectNode(last); return r.getBoundingClientRect().bottom; })()) - er.top : 0;
-    let h = "";
+    let h = ""; let par = 0; const showBand = bandMode === "band" || bandMode === "both"; const showShade = bandMode === "shade" || bandMode === "both";
     kids.forEach((hr, i) => {
-      if (!hr.classList.contains("hr-divider")) return;
+      if (!hr.classList.contains("hr-divider")) return; par++;
       const nx = kids[i + 1]; const top = hr.getBoundingClientRect().bottom - er.top + 2; const bot = (nx ? nx.getBoundingClientRect().top - er.top : endY) - 4;
       if (bot <= top || bot < 0 || top > er.height) return;
       const st = hr.getAttribute("data-hrstyle") || "solid"; const k = st === "wave" ? "wave" : /^(bold|double)$/.test(st) ? "big" : "thin";
       const t0 = Math.max(top, 0), b0 = Math.min(bot, er.height);
-      h += `<div class="sb sb-${k}" style="top:${Math.round(t0)}px;height:${Math.round(b0 - t0)}px"></div>`;
+      if (showShade && par % 2 === 0) h += `<div class="ss" style="top:${Math.round(t0 - 3)}px;height:${Math.round(b0 - t0 + 6)}px;background:color-mix(in srgb, var(--ink) ${shadeLv}%, transparent)"></div>`;
+      if (showBand) { const tg = secTag(hr, nx); const col = tg ? colorOf(tg)[1] : ""; const cs = col ? (k === "wave" ? `border-left-color:color-mix(in srgb, ${col} 70%, transparent)` : `background:color-mix(in srgb, ${col} ${k === "big" ? 75 : 55}%, transparent)`) : ""; h += `<div class="sb sb-${k}${tg ? " sb-tag" : ""}" style="top:${Math.round(t0)}px;height:${Math.round(b0 - t0)}px;${cs}"></div>`; }
     });
     box.innerHTML = h;
   };
@@ -3623,10 +3629,10 @@ export default function MemoApp() {
   useEffect(() => {
     if (!ready || !ed.current) return; const e = ed.current; bandsSoon();
     e.addEventListener("scroll", bandsSoon, { passive: true }); window.addEventListener("resize", bandsSoon);
-    const mo = new MutationObserver(bandsSoon); mo.observe(e, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-folded", "data-hrstyle", "class"] });
+    const mo = new MutationObserver(bandsSoon); mo.observe(e, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-folded", "data-hrstyle", "class", "data-tags", "data-label"] });
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(bandsSoon) : null; ro?.observe(e);
     return () => { e.removeEventListener("scroll", bandsSoon); window.removeEventListener("resize", bandsSoon); mo.disconnect(); ro?.disconnect(); };
-  }, [ready, bandsOn]); // eslint-disable-line
+  }, [ready, bandMode, shadeLv]); // eslint-disable-line
   // 형광 왕복 정리: 꺼내기(⟨꼬리표⟩ 달린 글) → 밖에서 손보기 → 붓기(메모·태그·색만 바뀜, 원문은 그대로)
   const slotName = (k) => hlNames[k] || HL_NAME[k] || k;
   const exportHlTidy = () => {
@@ -5077,7 +5083,8 @@ export default function MemoApp() {
             <div className="hmenu-h">파일 · 보관</div>
             <div className="hmenu-g">
               <button className="hm" onClick={() => { const L = [...(ed.current?.querySelectorAll("hr.hr-divider") || [])].filter((h) => !h.getAttribute("data-name") && !h.getAttribute("data-time") && !h.getAttribute("data-tags")); if (!L.length) { flash("이름·시각 없는 맨 구획선이 없어요"); return; } L.forEach((h) => h.classList.add("flash")); setTimeout(() => L.forEach((h) => h.classList.remove("flash")), 1500); if (!window.confirm(`이름·시각·태그가 없는 맨 구획선 ${L.length}개를 글자 선(───────)으로 바꿀까요?\n(붙여넣기로 잘못 생긴 선 정리용 · 직접 그은 맨 선도 같이 바뀌어요 · 직전 스냅샷 저장)`)) return; takeSnapshotHist(true, "맨 구획선 → 글자 선 직전"); L.forEach((h) => { const nx = h.nextSibling; const pv = h.previousSibling; const parts = []; if (pv && !(pv.nodeType === 1 && /^(BR|DIV|HR|TABLE)$/.test(pv.tagName)) && !(pv.nodeType === 3 && /\n$/.test(pv.nodeValue))) parts.push(document.createElement("br")); parts.push(document.createTextNode("───────")); if (nx && !(nx.nodeType === 1 && /^(BR|DIV|HR|TABLE)$/.test(nx.tagName))) parts.push(document.createElement("br")); h.replaceWith(...parts); }); ensureEditableTail(); onInput(); refreshLines?.(); flash(`${L.length}개를 글자 선으로`); }} title="붙여넣기로 생긴 맨 구획선을 그냥 선으로">─ 맨 구획선 → 글자 선</button>
-              <button className="hm" onClick={() => { setBandsOn(!bandsOn); flash(bandsOn ? "구획 띠 끔" : "구획 띠 켬"); }} title="선 아래 구간 왼쪽에 얇은 띠">▏구획 띠 <small>{bandsOn ? "켜짐" : "꺼짐"}</small></button>
+              <button className="hm" onClick={() => { const order = ["both", "band", "shade", "off"]; const nx = order[(order.indexOf(bandMode) + 1) % 4]; setBandMode(nx); flash({ both: "구획: 태그색 띠 + 번갈아 바탕", band: "구획: 태그색 띠만", shade: "구획: 번갈아 바탕만", off: "구획 표시 끔" }[nx]); }} title="누를 때마다: 띠+바탕 → 띠만 → 바탕만 → 끔 (점선·중요선·물결선은 그대로)">▏구획 표시 <small>{{ both: "띠+바탕", band: "띠만", shade: "바탕만", off: "꺼짐" }[bandMode]}</small></button>
+              {(bandMode === "both" || bandMode === "shade") && <div className="hm-sub">{[[2, "아주 연하게"], [4, "연하게"], [7, "보통"]].map(([v, l]) => <button key={v} className={"hm-chip" + (shadeLv === v ? " on" : "")} style={{ textDecoration: "none" }} onClick={() => setShadeLv(v)}>바탕 {l}</button>)}</div>}
               <button className="hm" onClick={() => { const on = snsOn(); try { localStorage.setItem("mmm:snsFetch", on ? "0" : "1"); } catch {} flash(on ? "SNS 주소 → 내용 가져오기 전부 끔" : "SNS 주소 → 내용 가져오기 켬"); setTick((v) => v + 1); }} title="SNS 글 주소만 붙여도 본문을 가져와 스크랩으로 · 외부 서비스(fxtwitter, bsky 공개 API, noembed 등)에 주소만 보냄">🔗 SNS 주소 → 내용 <small>{snsOn() ? "켜짐" : "꺼짐"}</small></button>
               {snsOn() && <div className="hm-sub">{SNS_SITES.map((x) => <button key={x.k} className={"hm-chip" + (snsOn(x.k) ? " on" : "")} onClick={() => { snsSet(x.k, !snsOn(x.k)); setTick((v) => v + 1); }} title={x.linkOnly ? "본문은 밖에서 못 읽어요 · 출처 달린 빈 스크랩 칸 + 제목·태그 띠만" : "본문 가져오기"}>{x.label}{x.linkOnly ? " (칸만)" : ""}</button>)}</div>}
               <button className="hm" onClick={() => setShowSync(true)} title="폰·컴 동기화 (암호화)">☁ 동기화 <small>{sync.status === "off" ? "꺼짐" : sync.status === "ok" ? "켜짐" : sync.status === "busy" ? "중…" : "확인"}</small></button>
@@ -8204,6 +8211,7 @@ b.md-h[data-h="3"]{ font-size:1.06em; }
 .tagwhen{ font-size:10px; color:var(--muted); margin-left:6px; white-space:nowrap; opacity:0.8; }
 .edwrap{ position:relative; }
 .secbands{ position:absolute; pointer-events:none; overflow:hidden; z-index:1; }
+.secbands .ss{ position:absolute; left:0; right:0; border-radius:4px; }
 .secbands .sb{ position:absolute; left:14px; width:2px; border-radius:0; background:color-mix(in srgb, var(--muted) 28%, transparent); }
 .secbands .sb-big{ width:3px; left:13px; background:color-mix(in srgb, var(--ink) 38%, transparent); }
 .secbands .sb-wave{ background:none; border-left:2px dashed color-mix(in srgb, var(--accent) 55%, transparent); }
