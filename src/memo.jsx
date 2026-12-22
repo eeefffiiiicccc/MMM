@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 
-const VERSION = "0.41.1"; // 업데이트마다 올림
+const VERSION = "0.41.2"; // 업데이트마다 올림
 
 // ── 저장 키 ─────────────────────────────────────────────
 const K = { html: "memo:html:v3", people: "memo:people:v3", prefs: "memo:prefs:v3", blockmeta: "memo:blockmeta:v3", tagmeta: "memo:tagmeta:v3", moodmeta: "memo:moodmeta:v3", bookmarkmeta: "memo:bookmarkmeta:v3", hlmeta: "memo:hlmeta:v3", linkgraph: "memo:linkgraph:v3", templates: "memo:templates:v3", snaps: "memo:snaps:v3", archives: "memo:archives:v1" };
@@ -1360,7 +1360,7 @@ export default function MemoApp() {
     // 채팅·웹 화면에서 복사: 서식(목록·구분선·표·제목·인용)을 마크다운으로 살려서
     if (html && !/data-anchor=|data-mmm=/.test(html) && /<(ul|ol|li|hr|table|h[1-6]|blockquote|pre)\b/i.test(html)) {
       const mdx = htmlToMd(html);
-      if (mdx.trim()) { e.preventDefault(); const st = nowStamp().slice(0, 16); const t3 = mdx.replace(/(^|\n)([ \t]*)[-*+] \[( |x|X)\] /g, (_, pre, ind, x) => `${pre}${ind}${x === " " ? `[ ]{${st}}` : `[x]{${st}>${st}}`} `); if (pasteMMMText(/x\.com|twitter\.com|utm_/.test(t3) ? cleanShareText(t3) : t3, "서식 그대로 붙였어요 (목록·구분선·표·제목)")) return; }
+      if (mdx.trim()) { e.preventDefault(); const st = nowStamp().slice(0, 16); const t3 = mdx.replace(/(^|\n)([ \t]*)[-*+] \[( |x|X)\] /g, (_, pre, ind, x) => `${pre}${ind}${x === " " ? `[ ]{${st}}` : `[x]{${st}>${st}}`} `); if (pasteMMMText(/x\.com|twitter\.com|utm_/.test(t3) ? cleanShareText(t3) : t3, "서식 그대로 붙였어요 (목록·구분선·표·제목)", { ask: true })) return; }
     }
     // 앵커/칩(타임스탬프 등)을 잘라내서 붙여넣기 — 우리 마크업이면 복원
     if (html && /data-anchor=/.test(html)) {
@@ -1373,11 +1373,11 @@ export default function MemoApp() {
     if (/(^|\n)\s*[-*+] \S|(^|\n)> \S|`[^`\n]+`|!\[[^\]\n]*\]\(/.test(text) && !/^https?:\/\/\S+$/.test(text.trim())) {
       const st = nowStamp().slice(0, 16);
       const t3 = text.replace(/(^|\n)[ \t]*[-*+] \[( |x|X)\] /g, (_, pre, x) => `${pre}${x === " " ? `[ ]{${st}}` : `[x]{${st}>${st}}`} `);
-      if (pasteMMMText(/x\.com|twitter\.com|utm_/.test(t3) ? cleanShareText(t3) : t3, "마크다운 서식으로 붙였어요")) return;
+      if (pasteMMMText(/x\.com|twitter\.com|utm_/.test(t3) ? cleanShareText(t3) : t3, "마크다운 서식으로 붙였어요", { ask: true })) return;
     }
     if (/\*\*[^*\n]+\*\*|~~[^~\n]+~~|==[^=\n]+==|\[[^\]\n]+\]\(https?:|(^|\n)#{1,6} \S|(^|\n)\s*\|[^\n]*\|\s*\n\s*\|?\s*:?-{2,}|(^|[\s(])\*[^*\s][^*\n]*\*(?=[\s.,!?)]|$)/.test(text)) {
       const t2 = /x\.com|twitter\.com|utm_/.test(text) ? cleanShareText(text) : text;
-      if (pasteMMMText(t2, "마크다운 서식으로 붙였어요")) return;
+      if (pasteMMMText(t2, "마크다운 서식으로 붙였어요", { ask: true })) return;
     }
     if (/x\.com|twitter\.com|utm_|(^|\n)@\w+\s*\(/.test(text)) { const t2 = cleanShareText(text); if (t2 !== text) { text = t2; flash("출처·링크 꼬리 정리했어요"); } }
     const long = text.length > 400 || text.split("\n").length > 6;
@@ -4342,7 +4342,10 @@ export default function MemoApp() {
     chip.classList.add("rolling"); renderDice(chip, true); setTimeout(() => onInput(), 650);
   };
   // 스크랩: 긴 붙여넣기를 접히는 인용 상자로
-  const wrapPastedAsScrap = () => {
+  const [foldTag, setFoldTag0] = useState(() => { try { return localStorage.getItem("mmm:foldTag") || ""; } catch { return ""; } });
+  const setFoldTag = (t) => { setFoldTag0(t); try { localStorage.setItem("mmm:foldTag", t); } catch {} };
+  const lastFoldRef = useRef(null);
+  const wrapPastedAsScrap = (tag) => {
     const zone = pasteMark.current; setScrapAsk(false); pasteMark.current = null;
     if (!zone || !zone.isConnected || !ed.current) return;
     const box = document.createElement("div"); box.className = "scrap";
@@ -4357,7 +4360,9 @@ export default function MemoApp() {
     if (prev && !(prev.nodeType === 1 && (prev.tagName === "BR" || prev.tagName === "DIV"))) box.before(document.createElement("br"));
     const br = document.createElement("br"); box.after(br);
     const nr = document.createRange(); nr.setStartAfter(br); nr.collapse(true); const sl = window.getSelection(); sl.removeAllRanges(); sl.addRange(nr); savedSel.current = nr.cloneRange();
-    onInput(); flash("스크랩으로 접었어요 · 제목 줄을 누르면 펼쳐져요");
+    if (typeof tag === "string" && tag) setScrapTags(box, "#" + tag);
+    lastFoldRef.current = box.getAttribute("data-sid") || (box.setAttribute("data-sid", uid()), box.getAttribute("data-sid"));
+    onInput(); flash(typeof tag === "string" && tag ? `#${tag} 달고 접었어요` : "스크랩으로 접었어요 · 제목 줄을 누르면 펼쳐져요");
     openIntake(box);
   };
   const buildTweetScrap = (tw) => {
@@ -4376,6 +4381,7 @@ export default function MemoApp() {
     const sc = ed.current?.querySelector(`.scrap[data-sid="${intake?.sid}"]`); setIntake(null); if (!sc) return;
     if (title.trim()) sc.setAttribute("data-title", title.trim());
     if (tags.length) setScrapTags(sc, tags.map((t) => "#" + t).join(" "));
+    if (tags.length && lastFoldRef.current === intake?.sid) setFoldTag(tags[0]);
     onInput(); scan(); flash(tags.length ? "제목·태그 달았어요" : "제목 바꿨어요");
   };
   // 폰 공유 → MMM: 주소에 실려 온 글을 오늘 맨 아래 스크랩으로 (동기화 한 번 맞춘 뒤)
@@ -4681,7 +4687,7 @@ export default function MemoApp() {
   };
   // 테스트용 연결 (화면·동작에 영향 없음)
   useEffect(() => { window.__mmm = { buildExport, doImport, switchTab: (id) => switchTab(id), tabs: () => tabsRef.current, bundle: () => syncBundle(), hash: () => contentHash(), parseToHTML, hlMeta, blockMeta, people, lines: () => collectLines(ed.current), scheds: () => collectScheds().map(({ node, ...r }) => r), carry: () => { lastCarryRef.current = ""; checkCarry(); } }; });
-  const pasteMMMText = (text, msg) => {
+  const pasteMMMText = (text, msg, opt = {}) => {
     if (!ed.current) return false;
     let html = ""; try { html = parseToHTML(text); } catch { return false; }
     const { meta, hl } = parseInfo.current || {};
@@ -4691,8 +4697,13 @@ export default function MemoApp() {
     ed.current.focus(); const r = restoreSel() || (() => { const rr = document.createRange(); rr.selectNodeContents(ed.current); rr.collapse(false); return rr; })();
     if (!r.collapsed) r.deleteContents();
     const holder = document.createElement("div"); holder.innerHTML = html.replace(/(<br>)+$/, "");
-    const frag = document.createDocumentFragment(); let last = null; while (holder.firstChild) { last = holder.firstChild; frag.appendChild(last); }
+    const frag = document.createDocumentFragment(); let last = null; const added = []; while (holder.firstChild) { last = holder.firstChild; added.push(last); frag.appendChild(last); }
+    const inBox0 = (() => { const n = r.startContainer; return !!(n.nodeType === 1 ? n : n.parentElement)?.closest?.('.scrap, .sec-wrap, [data-anchor="block"]'); })();
     r.insertNode(frag);
+    if (opt.ask && !inBox0 && added.length && (text.length > 400 || text.split("\n").length > 6) && added[0].isConnected) {
+      dropPasteMark(); const zone = document.createElement("span"); zone.className = "paste-zone"; added[0].before(zone); added.forEach((n) => n.isConnected && zone.appendChild(n)); last = zone;
+      pasteMark.current = zone; setScrapAsk(true); setTimeout(() => { if (pasteMark.current === zone) dropPasteMark(); }, 12000);
+    }
     if (last) { const nr = document.createRange(); nr.setStartAfter(last); nr.collapse(true); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(nr); savedSel.current = nr.cloneRange(); }
     ed.current.querySelectorAll('[data-anchor="dice"]').forEach((c) => { if (!c.querySelector(".chip-txt")) renderDice(c, false, true); });
     onInput(); setTimeout(() => { ensureFoldHandles(); scan(); }, 0);
@@ -5733,7 +5744,7 @@ export default function MemoApp() {
       {hlEditor && <HlEditor data={hlEditor} hlNames={hlNames} onSave={saveHl} onCancel={() => setHlEditor(null)} onReselect={(d) => { saveHl({ ...d, slot: undefined }); const el = ed.current?.querySelector(`[data-hl][data-id="${d.id}"]`); setReselectHl({ id: d.id, slot: el?.getAttribute("data-hl") || "h1", text: (el?.textContent || "").slice(0, 20) }); setHlEditor(null); flash("새 범위를 드래그하고 확인을 누르세요"); }} />}
       {personEditor && <PersonEditor person={personEditor} tabs={tabs.list} onSave={savePerson} onCancel={() => setPersonEditor(null)} />}
       {printMode && <div className="print-exit"><span>인쇄 모드 · 다 됐으면</span><button className="gbtn" onClick={() => { try { window.print(); } catch {} }}>🖨 다시</button><button className="gbtn primary" onClick={endPrint}>✕ 인쇄 끝내기</button></div>}
-      {scrapAsk && <div className="scrap-ask"><span>긴 글을 붙였어요. 스크랩(남의 글)으로 접을까요?</span><button className="gbtn primary" onClick={wrapPastedAsScrap}>📎 접기</button><button className="gbtn" onClick={dropPasteMark}>그냥 두기</button></div>}
+      {scrapAsk && <div className="scrap-ask"><span>긴 글을 붙였어요. 스크랩(남의 글)으로 접을까요?</span><button className="gbtn primary" onClick={() => wrapPastedAsScrap()}>📎 접기</button>{foldTag && <button className="gbtn" onClick={() => wrapPastedAsScrap(foldTag)} title="지난번 접을 때 단 태그 · 접고 나서 태그를 바꾸면 다음부터 그걸로">📎 접기 + #{foldTag}</button>}<button className="gbtn" onClick={dropPasteMark}>그냥 두기</button></div>}
       {stampFor && <StampPicker date={stampFor} current={ed.current?.querySelector(`.daybreak[data-date="${stampFor}"]`)?.getAttribute("data-stamp") || ""} stamps={stamps}
         onPick={(st) => { const db = ed.current?.querySelector(`.daybreak[data-date="${stampFor}"]`); if (db) { if (st) db.setAttribute("data-stamp", st); else db.removeAttribute("data-stamp"); } setStampFor(null); onInput(); }}
         onAdd={(st) => setStamps((o) => o.includes(st) ? o : [...o, st])} onRemove={(st) => setStamps((o) => o.filter((x) => x !== st))} onClose={() => setStampFor(null)} />}
