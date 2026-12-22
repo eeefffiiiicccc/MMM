@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 
-const VERSION = "0.41.2"; // 업데이트마다 올림
+const VERSION = "0.41.3"; // 업데이트마다 올림
 
 // ── 저장 키 ─────────────────────────────────────────────
 const K = { html: "memo:html:v3", people: "memo:people:v3", prefs: "memo:prefs:v3", blockmeta: "memo:blockmeta:v3", tagmeta: "memo:tagmeta:v3", moodmeta: "memo:moodmeta:v3", bookmarkmeta: "memo:bookmarkmeta:v3", hlmeta: "memo:hlmeta:v3", linkgraph: "memo:linkgraph:v3", templates: "memo:templates:v3", snaps: "memo:snaps:v3", archives: "memo:archives:v1" };
@@ -2005,7 +2005,7 @@ export default function MemoApp() {
     }
     const after = nodes[nodes.length - 1].nextSibling;
     // 원래 자리: ▷ 흔적
-    const stubTxt = `「${title}」 → ${day}${targetId ? " " + (sectionTitle(root.querySelector(`hr[data-id="${targetId}"]`)) || "") + " 아래" : ""}로 이사`;
+    const stubTxt = `「${title}」 → ${nowStamp()}${targetId ? " " + (sectionTitle(root.querySelector(`hr[data-id="${targetId}"]`)) || "") + " 아래" : ""}로 이사`;
     const stub = document.createElement("span"); stub.className = "move-stub"; stub.setAttribute("contenteditable", "false"); stub.setAttribute("data-txt", stubTxt); stub.setAttribute("data-target", hrId); stub.textContent = "▷ " + stubTxt;
     const parent = nodes[0].parentNode;
     const frag = document.createDocumentFragment(); nodes.forEach((n) => frag.appendChild(n));
@@ -2014,8 +2014,8 @@ export default function MemoApp() {
     if (prevBR && prevBR.nodeType === 1 && prevBR.tagName !== "BR" && !lineRank(prevBR) && prevBR.tagName === "SPAN") stub.before(document.createElement("br"));
     // 새 자리: 선 + ⟵ 표시 + 내용
     const from = document.createElement("span"); from.className = "move-from"; from.setAttribute("contenteditable", "false");
-    const prevDay = (() => { let y = hr.nextSibling, d = ""; while (y && y.nodeType === 1 && (y.tagName === "BR" || y.classList?.contains("move-from"))) { const m = (y.getAttribute("data-txt") || "").match(/· (\d{4}-\d\d-\d\d)/); if (m) d = m[1]; y = y.nextSibling; } return d; })();
-    const fromTxt = `${prevDay ? prevDay + " 이사 자리" : (hr.getAttribute("data-time") || "").slice(0, 10) || "예전 자리"}에서 옴 · ${day}`;
+    const prevDay = (() => { let y = hr.nextSibling, d = ""; while (y && y.nodeType === 1 && (y.tagName === "BR" || y.classList?.contains("move-from"))) { const m = (y.getAttribute("data-txt") || "").match(/· (\d{4}-\d\d-\d\d(?: \d\d:\d\d)?)/); if (m) d = m[1]; y = y.nextSibling; } return d; })();
+    const fromTxt = `${prevDay ? prevDay + " 이사 자리" : (hr.getAttribute("data-time") || "").slice(0, 16) || "예전 자리"}에서 옴 · ${nowStamp()}`;
     from.setAttribute("data-txt", fromTxt); from.textContent = "⟵ " + fromTxt;
     // 선 바로 뒤에 표시 (기존 표시는 교체)
     // 이사 이력은 쌓아 둠: 맨 위 ⟵ 줄들 아래에 새 줄 추가
@@ -2070,7 +2070,7 @@ export default function MemoApp() {
     const d = blk.querySelector(":scope > .blk-desc"); const title = (d?.textContent || "").trim() || blk.getAttribute("data-label") || "접은 글";
     if (d) { const nb = d.nextSibling; d.remove(); if (nb && nb.nodeType === 1 && nb.tagName === "BR") nb.remove(); }
     blk.querySelectorAll(":scope > .blk-badge,:scope > .blk-fold,:scope > .blk-gear,:scope > .blk-status,:scope > .blk-desctag").forEach((x) => x.remove());
-    const box = document.createElement("div"); box.className = "scrap"; box.setAttribute("data-title", title); box.setAttribute("data-date", (blk.getAttribute("data-created") || nowStamp()).slice(0, 10));
+    const box = document.createElement("div"); box.className = "scrap"; box.setAttribute("data-title", title); box.setAttribute("data-date", (blk.getAttribute("data-created") || nowStamp()).slice(0, 16));
     while (blk.firstChild) box.appendChild(blk.firstChild);
     blk.replaceWith(box); onInput(); flash("📎 접기로 줄였어요 (대안·상태는 빠져요)");
   };
@@ -2126,11 +2126,11 @@ export default function MemoApp() {
     if (Object.keys(bmAdd).length) { setBlockMeta((m) => ({ ...m, ...bmAdd })); blockMetaRef.current = { ...blockMetaRef.current, ...bmAdd }; }
     // 사본 쪽 ⟵ (원본 이력 아래에 추가)
     const from = document.createElement("span"); from.className = "move-from"; from.setAttribute("contenteditable", "false");
-    const fromTxt = `원본 ${(hr.getAttribute("data-time") || "").slice(0, 10) || "예전 자리"}에서 옴 · ${day} 사본`;
+    const fromTxt = `원본 ${(hr.getAttribute("data-time") || "").slice(0, 16) || "예전 자리"}에서 옴 · ${nowStamp()} 사본`;
     from.setAttribute("data-txt", fromTxt); from.setAttribute("data-src", hr.getAttribute("data-id")); from.textContent = "⟵ " + fromTxt;
     { let at = nhr; let y = nhr.nextSibling; while (y && y.nodeType === 1 && y.classList?.contains("move-from")) { at = y; y = y.nextSibling; if (y && y.nodeType === 1 && y.tagName === "BR") { at = y; y = y.nextSibling; } } at.after(from, document.createElement("br")); }
     // 원본 끝에 ▷ 이어 쓴 곳 링크
-    const stubTxt = `「${title}」 → ${day} 사본으로 이어 씀`;
+    const stubTxt = `「${title}」 → ${nowStamp()} 사본으로 이어 씀`;
     const stub = document.createElement("span"); stub.className = "move-stub"; stub.setAttribute("contenteditable", "false"); stub.setAttribute("data-txt", stubTxt); stub.setAttribute("data-target", nid); stub.textContent = "▷ " + stubTxt;
     const last = nodes[nodes.length - 1]; let at0 = last;
     if (!(at0.nodeType === 1 && (at0.tagName === "BR" || /^(DIV|P)$/.test(at0.tagName)))) { const b = document.createElement("br"); at0.after(b); at0 = b; }
@@ -3714,9 +3714,9 @@ export default function MemoApp() {
     if (hr.getAttribute("data-folded") === "1") toggleSection(hr);
     const nodes = sectionOf(hr); const title = sectionTitle(hr, nodes); const day = nowStamp().slice(0, 10); const here = T.list.find((t) => t.id === T.active);
     const box = document.createElement("div"); nodes.forEach((n) => box.appendChild(n.cloneNode(true)));
-    const from = document.createElement("span"); from.className = "move-from"; from.setAttribute("contenteditable", "false"); const ft = `${here?.icon || ""} ${here?.name || ""} 탭에서 옴 · ${day}`; from.setAttribute("data-txt", ft); from.textContent = "⟵ " + ft;
+    const from = document.createElement("span"); from.className = "move-from"; from.setAttribute("contenteditable", "false"); const ft = `${here?.icon || ""} ${here?.name || ""} 탭에서 옴 · ${nowStamp()}`; from.setAttribute("data-txt", ft); from.textContent = "⟵ " + ft;
     box.firstChild.after(from, document.createElement("br"));
-    const stub = document.createElement("span"); stub.className = "move-stub"; stub.setAttribute("contenteditable", "false"); const st = `「${title}」 → ${tgt.icon} ${tgt.name} 탭으로 이사 · ${day}`; stub.setAttribute("data-txt", st); stub.textContent = "▷ " + st;
+    const stub = document.createElement("span"); stub.className = "move-stub"; stub.setAttribute("contenteditable", "false"); const st = `「${title}」 → ${tgt.icon} ${tgt.name} 탭으로 이사 · ${nowStamp()}`; stub.setAttribute("data-txt", st); stub.textContent = "▷ " + st;
     nodes[0].before(stub); stub.after(document.createElement("br")); nodes.forEach((n) => n.remove());
     const th = (tgt.html || "").replace(/(<br>)*$/, ""); setTabs({ ...T, list: T.list.map((t) => (t.id === tabId ? { ...t, html: (th ? th + "<br>" : "") + box.innerHTML + "<br>" } : t)) });
     onInput(); flash(`「${title}」 → ${tgt.icon} ${tgt.name} 탭으로 옮겼어요`);
@@ -4307,7 +4307,7 @@ export default function MemoApp() {
   };
   const actFoldBox = () => {
     ed.current?.focus(); const r = restoreSel();
-    const box = document.createElement("div"); box.className = "scrap"; box.setAttribute("data-date", nowStamp().slice(0, 10));
+    const box = document.createElement("div"); box.className = "scrap"; box.setAttribute("data-date", nowStamp());
     if (r && !r.collapsed) {
       box.appendChild(r.extractContents());
       while (box.lastChild && box.lastChild.nodeName === "BR") box.lastChild.remove();
@@ -4354,7 +4354,7 @@ export default function MemoApp() {
     const lines = (extractText(box, null, null) || "").split("\n").map((x) => x.trim()).filter(Boolean);
     const url = (box.textContent || "").match(/https?:\/\/[^\s]+/);
     box.setAttribute("data-title", (url ? url[0].replace(/^https?:\/\/(www\.)?/, "").split(/[/?#]/)[0] + " · " : "") + (lines[0] || "스크랩").replace(/https?:\/\/\S+/g, "").trim().slice(0, 30));
-    box.setAttribute("data-date", nowStamp().slice(0, 10)); box.setAttribute("data-folded", "1");
+    box.setAttribute("data-date", nowStamp()); box.setAttribute("data-folded", "1");
     zone.replaceWith(box);
     const prev = box.previousSibling;
     if (prev && !(prev.nodeType === 1 && (prev.tagName === "BR" || prev.tagName === "DIV"))) box.before(document.createElement("br"));
@@ -4370,7 +4370,7 @@ export default function MemoApp() {
     const lines = [...(tw.linkOnly ? [""] : tw.text.split("\n")), ...(tw.media.length ? ["", ...tw.media.map((u) => "🖼 " + u)] : []), `출처: ${tw.handle ? (tw.icon === "𝕏" || tw.icon === "🧵" ? "@" : "") + tw.handle : (tw.site || "")}${tw.name ? " (" + tw.name + ")" : ""} ${tw.url}`.replace("출처:  ", "출처: ")];
     lines.forEach((ln, i) => { if (i) box.appendChild(document.createElement("br")); if (ln) box.appendChild(document.createTextNode(ln)); });
     const first = (tw.text.split("\n").find((l) => l.trim()) || "").replace(/https?:\/\/\S+/g, "").trim();
-    const ttl = (tw.title || first || (tw.linkOnly ? tw.site || "" : "")); box.setAttribute("data-title", `${tw.icon || "𝕏"} ${tw.handle || tw.site || ""}${ttl ? " · " + ttl.slice(0, 26) + (ttl.length > 26 ? "…" : "") : ""}`.replace(/\s+/g, " ").trim()); box.setAttribute("data-date", tw.date || nowStamp().slice(0, 10));
+    const ttl = (tw.title || first || (tw.linkOnly ? tw.site || "" : "")); box.setAttribute("data-title", `${tw.icon || "𝕏"} ${tw.handle || tw.site || ""}${ttl ? " · " + ttl.slice(0, 26) + (ttl.length > 26 ? "…" : "") : ""}`.replace(/\s+/g, " ").trim()); box.setAttribute("data-date", tw.date || nowStamp());
     return box;
   };
   // 들어온 스크랩에 제목·태그 한 번만 권하기 (무시해도 됨)
@@ -4398,7 +4398,7 @@ export default function MemoApp() {
     raw.split("\n").forEach((ln, i) => { if (i) box.appendChild(document.createElement("br")); if (ln) box.appendChild(document.createTextNode(ln)); });
     const lines = raw.split("\n").map((x) => x.trim()).filter(Boolean); const url = raw.match(/https?:\/\/[^\s]+/);
     box.setAttribute("data-title", (url ? url[0].replace(/^https?:\/\/(www\.)?/, "").split(/[/?#]/)[0] + " · " : "") + ((lines.find((l) => !/^https?:/.test(l)) || "공유").replace(/https?:\/\/\S+/g, "").trim().slice(0, 30)));
-    box.setAttribute("data-date", nowStamp().slice(0, 10));
+    box.setAttribute("data-date", nowStamp());
     const lc = ed.current.lastChild; if (lc && !(lc.nodeType === 1 && lc.tagName === "BR")) ed.current.appendChild(document.createElement("br"));
     ed.current.appendChild(box); ed.current.appendChild(document.createElement("br"));
     onInput(); setTimeout(() => { box.scrollIntoView({ block: "center" }); }, 60); flash("📥 공유로 받았어요");
@@ -4566,7 +4566,7 @@ export default function MemoApp() {
         const inner = [];
         while (i + 1 < ls.length && /^>( |$)/.test(ls[i + 1]) && !/^> \[!quote\]/.test(ls[i + 1])) { inner.push(ls[i + 1].replace(/^> ?/, "")); i++; }
         let title = m[2] || "스크랩", date = "";
-        const dm = title.match(/^(.*?)\s·\s(\d{4}-\d{2}-\d{2})$/); if (dm) { title = dm[1]; date = dm[2]; }
+        const dm = title.match(/^(.*?)\s·\s(\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?)$/); if (dm) { title = dm[1]; date = dm[2]; }
         outL.push(`⁣SS${m[1] === "-" ? "1" : "0"}⁤${title}⁤${date}⁣` + inner.join("\n") + "⁣SE⁣");
       }
       body = outL.join("\n");
