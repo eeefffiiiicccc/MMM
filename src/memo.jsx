@@ -1,6 +1,7 @@
-import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.42.0"; // 업데이트마다 올림
+const VERSION = "0.43.0"; // 업데이트마다 올림
+const BUILD = "2026-12-25"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
 const K = { html: "memo:html:v3", people: "memo:people:v3", prefs: "memo:prefs:v3", blockmeta: "memo:blockmeta:v3", tagmeta: "memo:tagmeta:v3", moodmeta: "memo:moodmeta:v3", bookmarkmeta: "memo:bookmarkmeta:v3", hlmeta: "memo:hlmeta:v3", linkgraph: "memo:linkgraph:v3", templates: "memo:templates:v3", snaps: "memo:snaps:v3", archives: "memo:archives:v1" };
@@ -344,7 +345,7 @@ function extractText(node, hlMeta, notes, opts) {
       if (!chips) return;
       if (anchor === "ts") { out += n.getAttribute("data-role") === "close" ? `⌟${label}` : `◷ ${label}`; return; }
       if (anchor === "mood") { out += label; return; }
-      if (anchor === "check") { out += n.getAttribute("data-done") === "1" ? "☑" : "☐"; return; }
+      if (anchor === "check") { out += n.getAttribute("data-done") === "1" ? "☑" : n.getAttribute("data-moved") ? "▷" : "☐"; return; }
       if (anchor === "period") { out += `⬚ ${(n.getAttribute("data-start") || "")}~${(n.getAttribute("data-end") || "")}`; return; }
       if (anchor === "sig") { out += (n.textContent || "").trim(); return; }
       out += (n.textContent || "").trim(); return;
@@ -969,9 +970,19 @@ export default function MemoApp() {
     if (a.k === "#") { const chip = makeTagChip(it.label); r.insertNode(chip); const sp = document.createTextNode("\u00a0"); chip.after(sp); const r2 = document.createRange(); r2.setStart(sp, 1); r2.collapse(true); sl.removeAllRanges(); sl.addRange(r2); savedSel.current = r2.cloneRange(); onInput(); scan(); }
     else actPerson({ ...it.p, id: it.p.id || "", kind: it.p.kind || "real" });
   };
-  const onInput = () => { setTimeout(() => updateAc(), 0); syncSoonRef.current?.(); if (hlTipRef.current && Date.now() - (hlTipRef.current.at || 0) > 400) setHlTip(null); trackBlocksRef.current?.(); noteLastEdit(); waveTouchRef.current?.(); maybeDaybreak(); if (lastCarryRef.current !== dayKey().replace(/(\d{4})(\d{2})(\d{2})/, "$1-$2-$3")) setTimeout(() => checkCarryRef.current?.(), 0); checkInline(); normalizeAnchors(); snapshot(); ensureFoldHandles(); scan(); saveHTML(); recomputeBmMarkers(); };
+  const onInput = () => { setTimeout(() => updateAc(), 0); syncSoonRef.current?.(); if (hlTipRef.current && Date.now() - (hlTipRef.current.at || 0) > 400) setHlTip(null); trackBlocksRef.current?.(); noteLastEdit(); waveTouchRef.current?.(); maybeDaybreak(); if (lastCarryRef.current !== dayKey().replace(/(\d{4})(\d{2})(\d{2})/, "$1-$2-$3")) setTimeout(() => checkCarryRef.current?.(), 0); checkInline(); normalizeAnchors(); snapshot();
+    // 긴 문서: 무거운 재계산(칩 목록·접기 손잡이·저장·북마크)은 타자 멈춘 뒤 한 번에
+    const big = (ed.current?.textContent?.length || 0) > 15000;
+    if (big) { clearTimeout(heavyT.current); heavyT.current = setTimeout(() => { ensureFoldHandles(); scan(); saveHTML(); recomputeBmMarkers(); }, 350); } else { ensureFoldHandles(); scan(); saveHTML(); recomputeBmMarkers(); } };
+  const heavyT = useRef(0);
   // 빠른 캡처: 문서 맨 위에 한 줄 쏟기 (나중에 분류)
-  const [capTab, setCapTab] = useState(""); const [, setTick] = useState(0);
+  const [viewMode, setViewMode0] = useState(() => { try { return localStorage.getItem("mmm:viewMode") || "flow"; } catch { return "flow"; } });
+  const setViewMode = (v) => { setViewMode0(v); try { localStorage.setItem("mmm:viewMode", v); } catch {} };
+  const [capTab, setCapTab] = useState(""); const [, setTick] = useState(0); const [snsOpen, setSnsOpen] = useState(false);
+  const [capOn, setCapOn0] = useState(() => { try { return localStorage.getItem("mmm:capOn") === "1"; } catch { return false; } });
+  const setCapOn = (v) => { setCapOn0(v); try { localStorage.setItem("mmm:capOn", v ? "1" : "0"); } catch {} };
+  const [foldWrap, setFoldWrap0] = useState(() => { try { return localStorage.getItem("mmm:foldWrap") !== "0"; } catch { return true; } });
+  const setFoldWrap = (v) => { setFoldWrap0(v); try { localStorage.setItem("mmm:foldWrap", v ? "1" : "0"); } catch {} };
   const commitCapture = () => {
     const t = capture.trim(); if (!t || !ed.current) return;
     if (capTab && capTab !== tabsRef.current.active) { const T = tabsRef.current; const tg = T.list.find((x) => x.id === capTab); if (tg) { const d = document.createElement("div"); d.textContent = t; setTabs({ ...T, list: T.list.map((x) => (x.id === capTab ? { ...x, html: d.outerHTML + (x.html || "") } : x)) }); setCapture(""); setCapTab(""); syncSoonRef.current?.(); flash(`${tg.icon} ${tg.name} 탭 맨 위로 캡처됨`); return; } }
@@ -1856,6 +1867,7 @@ export default function MemoApp() {
   };
   const refreshLines = () => {
     if (!ed.current) return;
+    { const P = []; pinEls.current = []; ed.current.querySelectorAll("hr.hr-divider").forEach((h) => { const nm = h.getAttribute("data-name") || ""; if (!nm.startsWith("📌")) return; let t = ""; for (let x = h.nextSibling; x && t.length < 400; x = x.nextSibling) { if (x.nodeType === 1 && (x.classList?.contains("hr-divider") || x.classList?.contains("daybreak"))) break; t += x.nodeType === 1 && x.tagName === "BR" ? "\n" : (x.textContent || ""); } pinEls.current.push(h); P.push({ i: P.length, name: nm.replace(/^📌\s*/, "") || "고정", time: h.getAttribute("data-time") || "", tags: (h.getAttribute("data-tags") || "").split(" ").filter(Boolean), body: t.replace(/[\u200b\u2060-\u2064]/g, "").replace(/\n{2,}/g, "\n").trim() }); }); const k = JSON.stringify(P); if (k !== pinKey.current) { pinKey.current = k; setPins(P); } }
     const refs = {};
     ed.current.querySelectorAll('[data-anchor="wikilink"]').forEach((w) => { const l = w.getAttribute("data-label") || ""; refs[l] = (refs[l] || 0) + 1; });
     // 번호 매기기
@@ -3415,10 +3427,29 @@ export default function MemoApp() {
     lastSnapshot.current = ed.current.innerHTML;
     setTimeout(() => { ensureFoldHandles(); scan(); }, 0);
     saveHTML();
+    if (!touchedRef.current) setTimeout(() => { try { jumpLastEdit(true); } catch {} }, 250);
   };
   const keepRemoteAsSnap = (data, why) => {
     const snap = { t: Date.now(), why, html: data.html || "", tabs: data.tabs, blockMeta: data.blockMeta, tagMeta: data.tagMeta, moodMeta: data.moodMeta, bookmarkMeta: data.bookmarkMeta, hlMeta: data.hlMeta, linkGraph: data.linkGraph, people: data.people };
     setSnaps((s) => { const n = [snap, ...s]; saveSnaps(n); return n; });
+  };
+  // 서버 사본: 하루 1개(그날 마지막으로 올린 글), 7일치 · 이미 암호화된 덩어리 그대로라 서버는 못 읽음
+  const ymdToday = () => nowStamp().slice(0, 10);
+  const serverSnap = async (token, data) => {
+    const c = syncCfg.current; if (!c || c.snapOff === "no-table") return;
+    try {
+      const day = ymdToday();
+      await sbFetch("/rest/v1/mmm_snaps?on_conflict=user_id,day", { method: "POST", token, body: { day, data, device: c.device, updated_at: new Date().toISOString() }, headers: { Prefer: "resolution=merge-duplicates,return=minimal" } });
+      if (c.snapPruned !== day) { const d = new Date(); d.setDate(d.getDate() - 7); const cut = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; await sbFetch(`/rest/v1/mmm_snaps?day=lt.${cut}`, { method: "DELETE", token, headers: { Prefer: "return=minimal" } }); c.snapPruned = day; }
+      c.snapDay = day; delete c.snapOff; saveSyncCfg();
+    } catch (e) { const m = String(e?.message || e); if (/mmm_snaps|42P01|PGRST205|404|does not exist|schema cache/i.test(m)) { c.snapOff = "no-table"; saveSyncCfg(); } }
+  };
+  const listServerSnaps = async () => { const c = syncCfg.current; const token = await sbToken(); const r = (await sbFetch("/rest/v1/mmm_snaps?select=day,device,updated_at&order=day.desc", { token })) || []; if (c.snapOff) { delete c.snapOff; saveSyncCfg(); } return r; };
+  const restoreServerSnap = async (day) => {
+    const c = syncCfg.current; const token = await sbToken(); const rows = await sbFetch(`/rest/v1/mmm_snaps?select=data,device&day=eq.${day}`, { token }); const row = rows && rows[0]; if (!row) throw new Error("그 날 사본이 없어요");
+    let text; try { text = await openText(c.pass, row.data); } catch { throw new Error("암호화 문구가 그 사본과 달라요"); }
+    applyRemote(JSON.parse(text), `서버 사본(${day})으로 되돌리기 직전`);
+    flash(`${day} 서버 사본으로 되돌렸어요 · 이 기기 글은 🕑 예전 상태로에 · 서버에 올리려면 ⬆ 덮기`);
   };
   const doSync = async (reason, mode) => {
     const c = syncCfg.current;
@@ -3437,6 +3468,7 @@ export default function MemoApp() {
         if (guardVer == null) await sbFetch("/rest/v1/mmm_docs", { method: "POST", token, body: { data, version: nextVer, device: c.device }, headers: { Prefer: "return=minimal" } });
         else { const r = await sbFetch(`/rest/v1/mmm_docs?user_id=eq.${c.sess.uid}&version=eq.${guardVer}`, { method: "PATCH", token, body: { data, version: nextVer, device: c.device, updated_at: new Date().toISOString() }, headers: { Prefer: "return=representation" } }); if (!r || !r.length) throw Object.assign(new Error("다른 기기가 먼저 올렸어요"), { race: true }); }
         c.ver = nextVer; c.hash = hNow; c.hk = 2; saveSyncCfg();
+        serverSnap(token, data);
       };
       const settle = () => setTimeout(() => { c.hash = contentHash(); c.hk = 2; saveSyncCfg(); }, 1800);
       if (mode === "push" && remote) {
@@ -3592,6 +3624,11 @@ export default function MemoApp() {
     return n;
   };
   // 태그 일괄 이름 변경 (모든 곳 + 메타)
+  const [pins, setPins] = useState([]); const pinEls = useRef([]); const pinKey = useRef("");
+  const [pinOpen, setPinOpen0] = useState(() => { try { return localStorage.getItem("mmm:pinOpen") !== "0"; } catch { return true; } });
+  const setPinOpen = (v) => { setPinOpen0(v); try { localStorage.setItem("mmm:pinOpen", v ? "1" : "0"); } catch {} };
+  const [tfAll, setTfAll0] = useState(() => { try { return localStorage.getItem("mmm:tfAll") === "1"; } catch { return false; } });
+  const setTfAll = (v) => { setTfAll0(v); try { localStorage.setItem("mmm:tfAll", v ? "1" : "0"); } catch {} };
   const [tagFilter, setTagFilter0] = useState(() => { try { return JSON.parse(localStorage.getItem("mmm:tagFilter")) || {}; } catch { return {}; } });
   const setTagFilter = (f) => { setTagFilter0(f); try { localStorage.setItem("mmm:tagFilter", JSON.stringify(f)); } catch {} };
   const cycleTF = (l) => { const cur = tagFilter[l]; const n = { ...tagFilter }; if (!cur) n[l] = "hide"; else if (cur === "hide") n[l] = "only"; else delete n[l]; setTagFilter(n); };
@@ -3610,7 +3647,7 @@ export default function MemoApp() {
       const ts = new Set((sg.head?.getAttribute?.("data-tags") || "").split(" ").filter(Boolean));
       sg.nodes.forEach((n) => { if (n.nodeType !== 1) return; const A = (c) => { const a0 = c.getAttribute("data-anchor"); if (a0 === "tag") ts.add(c.getAttribute("data-label")); else if (a0 === "person") ts.add("@" + c.getAttribute("data-label")); }; A(n); n.querySelectorAll?.('[data-anchor="tag"],[data-anchor="person"]').forEach(A); if (n.classList?.contains("scrap")) (noteTokens(n.getAttribute("data-title") || "").tags || []).forEach((t) => ts.add(t)); });
       const tl = [...ts];
-      const out = (hide.length && tl.some((t) => hide.includes(t))) || (only.length && !tl.some((t) => only.includes(t)));
+      const out = (hide.length && tl.some((t) => hide.includes(t))) || (only.length && !(tfAll ? only.every((t) => tl.includes(t)) : tl.some((t) => only.includes(t))));
       if (!out) return;
       const w = document.createElement("div"); w.className = "sec-wrap tf-wrap"; w.setAttribute("contenteditable", "false");
       const first = (sg.nodes.map((n) => n.textContent || "").join(" ").replace(/\s+/g, " ").trim()).slice(0, 24);
@@ -3621,7 +3658,9 @@ export default function MemoApp() {
   };
   // 열 때 맨 위 대신 쓰던 곳으로
   const openedAt = useRef(false);
-  useEffect(() => { if (!ready || openedAt.current) return; openedAt.current = true; const t = setTimeout(() => { try { jumpLastEdit(true); } catch {} }, 700); return () => clearTimeout(t); }, [ready]); // eslint-disable-line
+  const touchedRef = useRef(false);
+  useEffect(() => { const f = () => { touchedRef.current = true; }; window.addEventListener("pointerdown", f, true); window.addEventListener("keydown", f, true); window.addEventListener("wheel", f, true); return () => { window.removeEventListener("pointerdown", f, true); window.removeEventListener("keydown", f, true); window.removeEventListener("wheel", f, true); }; }, []);
+  useEffect(() => { if (!ready || openedAt.current) return; openedAt.current = true; const ts = [700, 2200, 4500].map((ms) => setTimeout(() => { if (ms > 700 && touchedRef.current) return; try { jumpLastEdit(true); } catch {} }, ms)); return () => ts.forEach(clearTimeout); }, [ready]); // eslint-disable-line
   // 구획 왼쪽 띠: 선 아래 구간을 한 덩어리로 (화면에만 그림, 글에는 안 들어감)
   const bandsRef = useRef(null); const bandsRaf = useRef(0);
   // 구획 표시: off | band(태그색 띠) | shade(번갈아 바탕) | both
@@ -3750,7 +3789,7 @@ export default function MemoApp() {
     if (!ed.current) return; const hidden = new Set((people || []).filter((p) => !visTab(p.vis)).map((p) => p.name));
     ed.current.querySelectorAll('[data-anchor="person"]').forEach((c) => { if (hidden.has(c.getAttribute("data-label"))) c.classList.add("p-blind"); else c.classList.remove("p-blind"); });
   });
-  const tfKey = JSON.stringify(tagFilter);
+  const tfKey = JSON.stringify(tagFilter) + (tfAll ? "&" : "|");
   useEffect(() => { if (!ready) return; const n = applyTF(); if (Object.keys(tagFilter).length) flash(n ? `필터: ${n}구간 가림` : "필터: 가릴 구간이 없어요"); }, [tfKey, ready]); // eslint-disable-line
   const [tagEdit, setTagEdit] = useState(null);
   const removeTagAll = (l) => {
@@ -4401,12 +4440,12 @@ export default function MemoApp() {
   };
   // 들어온 스크랩에 제목·태그 한 번만 권하기 (무시해도 됨)
   const [intake, setIntake] = useState(null);
-  const openIntake = (box) => { if (!box.getAttribute("data-sid")) box.setAttribute("data-sid", uid()); setIntake({ sid: box.getAttribute("data-sid"), title: box.getAttribute("data-title") || "" }); };
+  const openIntake = (box) => { if (!box.getAttribute("data-sid")) box.setAttribute("data-sid", uid()); const peek = (box.textContent || "").replace(/[\u200b\u2060-\u2064]/g, "").replace(/\s+/g, " ").trim().slice(0, 40); const cur = [...box.querySelectorAll(':scope > .scrap-tags [data-anchor="tag"]')].map((c) => c.getAttribute("data-label")); setIntake({ sid: box.getAttribute("data-sid"), title: box.getAttribute("data-title") || "", peek, cur }); };
   const makeTagChip = (name) => { const span = document.createElement("span"); span.setAttribute("data-anchor", "tag"); span.setAttribute("data-id", uid()); span.setAttribute("data-label", name); span.className = "amark amark-tag"; const [bg, fg] = colorOf(name); span.style.setProperty("--lblbg", bg); span.style.setProperty("--lblfg", fg); span.textContent = name; return span; };
   const applyIntake = (title, tags) => {
     const sc = ed.current?.querySelector(`.scrap[data-sid="${intake?.sid}"]`); setIntake(null); if (!sc) return;
     if (title.trim()) sc.setAttribute("data-title", title.trim());
-    if (tags.length) setScrapTags(sc, tags.map((t) => "#" + t).join(" "));
+    if (tags.length) { const ppl = [...sc.querySelectorAll(':scope > .scrap-tags [data-anchor="person"]')].map((c) => (c.getAttribute("data-kind") === "real" ? "@" : "@@") + c.getAttribute("data-label")); setScrapTags(sc, [...tags.map((t) => "#" + t), ...ppl].join(" ")); }
     if (tags.length && lastFoldRef.current === intake?.sid) setFoldTag(tags[0]);
     onInput(); scan(); flash(tags.length ? "제목·태그 달았어요" : "제목 바꿨어요");
   };
@@ -4670,9 +4709,9 @@ export default function MemoApp() {
     // 마크다운: 그림 → 링크, 불릿·인용 표시, 인라인 코드
     h = h.replace(/!\[([^\]\n]*)\]\(((?:https?:\/\/|www\.)[^)\s]+)\)/g, (_, a, u) => `[🖼 ${a || "그림"}](${u})`);
     { const mdMarks = (c) => {
-      c = c.replace(/(^|\n)([ \t]*)[-*+] (?!\[[ x]\])(?=\S)/g, (_, pre, ind) => `${pre}<span class="md-mk md-ul" data-ind="${Math.min(4, Math.floor(ind.replace(/\t/g, "  ").length / 2))}" contenteditable="false">•</span> `);
-      c = c.replace(/(^|\n)((?: {2}|\t)+)(?=\S)/g, (_, pre, ind) => `${pre}<span class="md-ind" data-ind="${Math.min(6, ind.replace(/\t/g, "  ").length / 2 | 0)}" contenteditable="false"></span>`);
-      c = c.replace(/(^|\n)&gt; (?!\[!)/g, (_, pre) => `${pre}<span class="md-mk md-q" contenteditable="false">▍</span> `);
+      c = c.replace(/(^|\n|<hr[^>]*>|<\/table>)([ \t]*)[-*+] (?!\[[ x]\])(?=\S)/g, (_, pre, ind) => `${pre}<span class="md-mk md-ul" data-ind="${Math.min(4, Math.floor(ind.replace(/\t/g, "  ").length / 2))}" contenteditable="false">•</span> `);
+      c = c.replace(/(^|\n|<hr[^>]*>|<\/table>)((?: {2}|\t)+)(?=\S)/g, (_, pre, ind) => `${pre}<span class="md-ind" data-ind="${Math.min(6, ind.replace(/\t/g, "  ").length / 2 | 0)}" contenteditable="false"></span>`);
+      c = c.replace(/(^|\n|<hr[^>]*>|<\/table>)&gt; (?!\[!)/g, (_, pre) => `${pre}<span class="md-mk md-q" contenteditable="false">▍</span> `);
       c = c.replace(/(^|[^`])`([^`\n]+)`(?!`)/g, (_, pre, c) => `${pre}<code class="md-code">${c}</code>`);
       return c; };
       const L = h.split("\n"); let inF = false; const outL = []; let buf = [];
@@ -4820,7 +4859,7 @@ export default function MemoApp() {
     const km = e.target.closest?.(".kimchil");
     if (km) { const u = km.getAttribute("data-until"); if (u && u > nowStamp().slice(0, 10)) { const dd = Math.ceil((new Date(u) - new Date(nowStamp().slice(0, 10))) / 86400000); flash(`⏳ ${u}에 열려요 · ${dd}일 남음`); return; } km.setAttribute("data-open", km.getAttribute("data-open") === "1" ? "0" : "1"); return; }
     const sc = e.target.closest?.(".scrap");
-    if (sc && e.clientY - sc.getBoundingClientRect().top < 24) { e.preventDefault(); if (sc.getAttribute("data-folded") === "1") sc.removeAttribute("data-folded"); else sc.setAttribute("data-folded", "1"); onInput(); return; }
+    if (sc && (e.clientY - sc.getBoundingClientRect().top < 24 || (foldWrap && sc.getAttribute("data-folded") === "1" && !e.target.closest?.("[data-anchor]")))) { e.preventDefault(); if (sc.getAttribute("data-folded") === "1") sc.removeAttribute("data-folded"); else sc.setAttribute("data-folded", "1"); onInput(); return; }
     const db = e.target.closest?.(".daybreak");
     if (db) { e.preventDefault(); setStampFor(db.getAttribute("data-date")); return; }
     // 내부 링크 → 그 이름의 블럭이나 이름 붙은 선으로
@@ -5067,7 +5106,7 @@ export default function MemoApp() {
   // 아웃라인: 문서 순서의 블럭·북마크 (index는 이미 문서순)
   const outlineItems = index.filter((a) => a.type === "block" || a.type === "bookmark");
   const shown = panel === "all" ? index : index.filter((a) => a.type === panel && a.role !== "close");
-  const rootCls = `memoroot pal-${palette} ${dark ? "mode-dark" : "mode-light"} tone-${tone}${mobileSplit ? " force-split" : ""}`;
+  const rootCls = `memoroot pal-${palette} ${dark ? "mode-dark" : "mode-light"} tone-${tone}${foldWrap ? " fold-wrap" : ""}${mobileSplit ? " force-split" : ""}`;
 
   // collect 모아보기 대상
   const collectItems = collect ? [...index.filter((a) => a.type === collect.type && a.label === collect.label), ...noteTagItems.filter((a) => a.type === collect.type && a.label === collect.label)] : [];
@@ -5129,10 +5168,13 @@ export default function MemoApp() {
             <div className="hmenu-h">파일 · 보관</div>
             <div className="hmenu-g">
               <button className="hm" onClick={() => { const L = [...(ed.current?.querySelectorAll("hr.hr-divider") || [])].filter((h) => !h.getAttribute("data-name") && !h.getAttribute("data-time") && !h.getAttribute("data-tags")); if (!L.length) { flash("이름·시각 없는 맨 구획선이 없어요"); return; } L.forEach((h) => h.classList.add("flash")); setTimeout(() => L.forEach((h) => h.classList.remove("flash")), 1500); if (!window.confirm(`이름·시각·태그가 없는 맨 구획선 ${L.length}개를 글자 선(───────)으로 바꿀까요?\n(붙여넣기로 잘못 생긴 선 정리용 · 직접 그은 맨 선도 같이 바뀌어요 · 직전 스냅샷 저장)`)) return; takeSnapshotHist(true, "맨 구획선 → 글자 선 직전"); L.forEach((h) => { const nx = h.nextSibling; const pv = h.previousSibling; const parts = []; if (pv && !(pv.nodeType === 1 && /^(BR|DIV|HR|TABLE)$/.test(pv.tagName)) && !(pv.nodeType === 3 && /\n$/.test(pv.nodeValue))) parts.push(document.createElement("br")); parts.push(document.createTextNode("───────")); if (nx && !(nx.nodeType === 1 && /^(BR|DIV|HR|TABLE)$/.test(nx.tagName))) parts.push(document.createElement("br")); h.replaceWith(...parts); }); ensureEditableTail(); onInput(); refreshLines?.(); flash(`${L.length}개를 글자 선으로`); }} title="붙여넣기로 생긴 맨 구획선을 그냥 선으로">─ 맨 구획선 → 글자 선</button>
+              <div className="hm tonepick" title="보기 방식 (카드·목록은 보기 전용)">보기 {[["flow", "흐름"], ["cards", "카드"], ["list", "목록"]].map(([k, l]) => <button key={k} className={"hm-chip" + (viewMode === k ? " on" : "")} style={{ textDecoration: "none" }} onClick={(e) => { e.stopPropagation(); setViewMode(k); setMenuOpen(false); }}>{l}</button>)}</div>
+              <button className="hm" onClick={() => setFoldWrap(!foldWrap)} title="접은 글 머리(제목·태그)가 길 때: 줄바꿈해서 다 보이기 / 한 줄로 자르기">📎 접기 머리 <small>{foldWrap ? "줄바꿈" : "자르기"}</small></button>
+              <button className="hm" onClick={() => setCapOn(!capOn)} title="맨 위 입력칸: 적고 Enter → 지금 보는 자리와 상관없이 문서 맨 위에 시각과 함께 들어감">📥 빠른 캡처 줄 <small>{capOn ? "보임" : "숨김"}</small></button>
               <button className="hm" onClick={() => { const order = ["both", "band", "shade", "off"]; const nx = order[(order.indexOf(bandMode) + 1) % 4]; setBandMode(nx); flash({ both: "구획: 태그색 띠 + 번갈아 바탕", band: "구획: 태그색 띠만", shade: "구획: 번갈아 바탕만", off: "구획 표시 끔" }[nx]); }} title="누를 때마다: 띠+바탕 → 띠만 → 바탕만 → 끔 (점선·중요선·물결선은 그대로)">▏구획 표시 <small>{{ both: "띠+바탕", band: "띠만", shade: "바탕만", off: "꺼짐" }[bandMode]}</small></button>
               {(bandMode === "both" || bandMode === "shade") && <div className="hm-sub">{[[2, "아주 연하게"], [4, "연하게"], [7, "보통"]].map(([v, l]) => <button key={v} className={"hm-chip" + (shadeLv === v ? " on" : "")} style={{ textDecoration: "none" }} onClick={() => setShadeLv(v)}>바탕 {l}</button>)}</div>}
-              <button className="hm" onClick={() => { const on = snsOn(); try { localStorage.setItem("mmm:snsFetch", on ? "0" : "1"); } catch {} flash(on ? "SNS 주소 → 내용 가져오기 전부 끔" : "SNS 주소 → 내용 가져오기 켬"); setTick((v) => v + 1); }} title="SNS 글 주소만 붙여도 본문을 가져와 스크랩으로 · 외부 서비스(fxtwitter, bsky 공개 API, noembed 등)에 주소만 보냄">🔗 SNS 주소 → 내용 <small>{snsOn() ? "켜짐" : "꺼짐"}</small></button>
-              {snsOn() && <div className="hm-sub">{SNS_SITES.map((x) => <button key={x.k} className={"hm-chip" + (snsOn(x.k) ? " on" : "")} onClick={() => { snsSet(x.k, !snsOn(x.k)); setTick((v) => v + 1); }} title={x.linkOnly ? "본문은 밖에서 못 읽어요 · 출처 달린 빈 스크랩 칸 + 제목·태그 띠만" : "본문 가져오기"}>{x.label}{x.linkOnly ? " (칸만)" : ""}</button>)}</div>}
+              <button className="hm" onClick={() => { const on = snsOn(); try { localStorage.setItem("mmm:snsFetch", on ? "0" : "1"); } catch {} flash(on ? "SNS 주소 → 내용 가져오기 전부 끔" : "SNS 주소 → 내용 가져오기 켬"); setTick((v) => v + 1); }} title="SNS 글 주소만 붙여도 본문을 가져와 스크랩으로 · 외부 서비스(fxtwitter, bsky 공개 API, noembed 등)에 주소만 보냄">🔗 SNS 주소 → 내용 <small>{snsOn() ? "켜짐" : "꺼짐"}</small></button>{snsOn() && <button className="hm-mini" onClick={(e) => { e.stopPropagation(); setSnsOpen(!snsOpen); }} aria-expanded={snsOpen}>{snsOpen ? "사이트 접기 ▴" : "사이트별 ▾"}</button>}
+              {snsOn() && snsOpen && <div className="hm-sub">{SNS_SITES.map((x) => <button key={x.k} className={"hm-chip" + (snsOn(x.k) ? " on" : "")} onClick={() => { snsSet(x.k, !snsOn(x.k)); setTick((v) => v + 1); }} title={x.linkOnly ? "본문은 밖에서 못 읽어요 · 출처 달린 빈 스크랩 칸 + 제목·태그 띠만" : "본문 가져오기"}>{x.label}{x.linkOnly ? " (칸만)" : ""}</button>)}</div>}
               <button className="hm" onClick={() => setShowSync(true)} title="폰·컴 동기화 (암호화)">☁ 동기화 <small>{sync.status === "off" ? "꺼짐" : sync.status === "ok" ? "켜짐" : sync.status === "busy" ? "중…" : "확인"}</small></button>
               <button className="hm" onClick={() => setShowPan(true)} title="불판: 백업·불판 갈기·옛 불판">🔥불판 <small>백업·갈기</small></button>
               <button className="hm" onClick={() => backupBundle()} title="백업 묶음: .json(무손실) + .md(읽기용) — 폰에선 공유 창으로">⤓ 백업 묶음</button>
@@ -5337,8 +5379,8 @@ export default function MemoApp() {
               <span className="save-err-btns"><button className="gbtn primary" onClick={() => { maybeDaybreak(); migrateChecks(carryAsk.ids, { auto: true }); carryDone(); }}>⟲ 당기기</button><button className="gbtn" onClick={carryDone}>오늘은 그냥</button><button className="gbtn" onClick={() => { setCarryMode("auto"); maybeDaybreak(); migrateChecks(carryAsk.ids, { auto: true }); carryDone(); }}>앞으로 자동</button></span>
             </div>
           )}
-            {Object.keys(tagFilter).length > 0 && <div className="tfbar">🔎 필터 {Object.entries(tagFilter).map(([t, m]) => <button key={t} className={"chipbtn on"} onClick={() => cycleTF(t)}>{m === "hide" ? "⊘" : "◉"} {t[0] === "@" ? t : "#" + t}</button>)}<button className="gbtn" onClick={() => setTagFilter({})}>✕ 해제</button></div>}
-          {!viewOnly && <div className="capturebar">
+            {Object.keys(tagFilter).length > 0 && <div className="tfbar">🔎 필터 {Object.entries(tagFilter).map(([t, m]) => <button key={t} className={"chipbtn on"} onClick={() => cycleTF(t)}>{m === "hide" ? "⊘" : "◉"} {t[0] === "@" ? t : "#" + t}</button>)}{Object.values(tagFilter).filter((m) => m === "only").length > 1 && <button className="chipbtn" onClick={() => setTfAll(!tfAll)} title="◉ 여러 개일 때: 하나라도 붙은 것 / 모두 붙은 것">{tfAll ? "모두 붙은 것만" : "하나라도 붙은 것"}</button>}<button className="gbtn" onClick={() => setTagFilter({})}>✕ 해제</button></div>}
+          {!viewOnly && capOn && <div className="capturebar">
             <span className="capture-ic">📥</span>
             <input className="capture-in" value={capture} onChange={(e) => setCapture(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); commitCapture(); } }} placeholder="빠른 캡처 — 일단 쏟기 (Enter로 맨 위에)" />
             {capture.trim() && tabs.list.length > 1 && <select className="capture-tab" value={capTab || tabs.active} onChange={(e) => setCapTab(e.target.value)} title="어느 탭으로">{tabs.list.map((t) => <option key={t.id} value={t.id}>{t.icon} {t.name}</option>)}</select>}
@@ -5368,8 +5410,13 @@ export default function MemoApp() {
               )}
             </div>
           )}
-          <div ref={bandsRef} className="secbands" aria-hidden="true" />
-          <div ref={ed} className={"editor" + (viewOnly ? " view-only" : "")} contentEditable={!viewOnly} suppressContentEditableWarning
+          {pins.length > 0 && <div className={"pinbar" + (pinOpen ? " open" : "")}>
+            <button className="pinbar-h" onClick={() => setPinOpen(!pinOpen)} aria-expanded={pinOpen}>📌 고정 {pins.length}개 <span className="pinbar-t">{pinOpen ? "접기 ▴" : pins.map((p) => p.name).join(" · ") + " ▾"}</span></button>
+            {pinOpen && <div className="pinbar-l">{pins.map((p) => <div key={p.i} className="pincard"><button className="pincard-h" onClick={() => { const h = pinEls.current[p.i]; if (h?.isConnected) jumpNode(h); }} title="그 자리로 가서 고치기"><b>{p.name}</b>{p.time && <span className="pincard-m">{p.time.slice(5, 16)}</span>}{p.tags.map((t) => <span key={t} className="pincard-m">#{t}</span>)}<span className="pincard-go">↘</span></button>{p.body && <div className="pincard-b">{p.body.split("\n").slice(0, 6).map((ln, k) => <div key={k}>{ln || "\u00a0"}</div>)}</div>}</div>)}</div>}
+          </div>}
+          {viewMode !== "flow" && ready && <SectionView ed={ed} mode={viewMode} onMode={setViewMode} onGo={(n) => { setViewMode("flow"); setTimeout(() => { if (n?.isConnected) jumpNode(n); }, 80); }} />}
+          <div ref={bandsRef} className="secbands" aria-hidden="true" style={viewMode !== "flow" ? { display: "none" } : null} />
+          <div ref={ed} className={"editor" + (viewOnly ? " view-only" : "") + (viewMode !== "flow" ? " ed-away" : "")} contentEditable={!viewOnly} suppressContentEditableWarning
             onInput={onInput} onKeyDown={onEditorKeyDown} onBeforeInput={onBeforeInput} onKeyUp={rememberSel} onMouseUp={rememberSel} onClick={onEditorClick} onPaste={onPaste} onCopy={(e) => onCopyCut(e, false)} onCut={(e) => onCopyCut(e, true)} onScroll={onEditorScroll}
             onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
             style={{ touchAction: "manipulation" }}
@@ -5382,7 +5429,7 @@ export default function MemoApp() {
             ))}
           </div>}
           <div className="editor-foot">
-            <span>{(ed.current?.textContent || "").replace(/[\s\u200B]/g, "").length}자 · {(ed.current?.textContent || "").trim() ? (ed.current.textContent.trim().split(/\s+/).length) : 0}단어</span>
+            <span className={(ed.current?.textContent?.length || 0) > 60000 ? "bigdoc" : ""} title={(ed.current?.textContent?.length || 0) > 60000 ? "글이 많이 길어졌어요 · 느려지면 ⋯ → 🔥불판 갈기(지금까지를 보관하고 새 판)를 추천해요" : ""}>{(ed.current?.textContent?.length || 0) > 60000 ? "⚠ " : ""}{(ed.current?.textContent || "").replace(/[\s\u200B]/g, "").length}자 · {(ed.current?.textContent || "").trim() ? (ed.current.textContent.trim().split(/\s+/).length) : 0}단어</span>
             {sync.status !== "off" && <button className={"foot-btn sync-pill s-" + sync.status} onMouseDown={(e) => e.preventDefault()} onClick={() => setShowSync(true)} title={sync.msg || ""}>{sync.status === "busy" ? "☁ …" : sync.status === "ok" ? "☁ " + (sync.at || "").slice(11, 16) : sync.status === "offline" ? "☁ 쉬는 중" : sync.status === "locked" ? "☁ 잠김" : sync.status === "error" ? "☁ !" : "☁"}</button>}
             <span className="foot-jumps">
               <button className="foot-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => { if (ed.current) ed.current.scrollTop = 0; }} title="맨 위로">⤒</button>
@@ -5737,11 +5784,7 @@ export default function MemoApp() {
               <rect x="18" y="15" width="8" height="8" rx="2" fill="#FFCBA4" transform="rotate(-6 22 19)" />
             </svg>
             <div style={{ fontWeight: 800, fontSize: 18, letterSpacing: 0.5 }}>MESSY MEMORY MAP</div>
-            <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 8 }}>v{VERSION}</div>
-            <div style={{ fontStyle: "italic", color: "var(--accent)", marginBottom: 10 }}>Mess now, meaning later.</div>
-            <div style={{ fontSize: 13, lineHeight: 1.7, textAlign: "left", color: "var(--ink)" }}>
-              떠오르는 대로 뭉쳐 쓰고, 나중에 의미를 길어 올리는 메모장. 시간·무드·블럭·태그·사람·북마크·링크·체크·기간을 글 흐름 속에 꽂아 두면, 갈무리·캘린더·그래프·정돈 센터가 그걸 다시 모아 줍니다. 먼저 비우고, 나중에 정리.
-            </div>
+            <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 12 }}>v{VERSION} · 빌드 {BUILD}</div>
             <div className="pebtns" style={{ justifyContent: "center" }}><button className="gbtn primary" onClick={() => setShowAbout(false)}>닫기</button></div>
           </div>
         </div>
@@ -5807,7 +5850,7 @@ export default function MemoApp() {
           </div>
         </div>
       )}
-      {showSync && <SyncPanel cfg={syncCfg.current} sync={sync} cryptoOK={cryptoOK()} onClose={() => setShowSync(false)} onPull={() => { if (window.confirm("서버에 있는 다른 기기 버전으로 이 기기 글을 바꿀까요?\n(이 기기 글은 🕑 예전 상태로에 보관돼요)")) doSync("pull", "pull"); }} onPush={() => { if (window.confirm("이 기기 글로 서버를 덮을까요?\n다른 기기는 다음에 열 때 이걸 받아요. (서버에 있던 건 🕑 예전 상태로에 보관)")) doSync("push", "push"); }}
+      {showSync && <SyncPanel onListSnaps={listServerSnaps} onRestoreSnap={(d) => restoreServerSnap(d).catch((e) => flash("되돌리기 실패: " + (e?.message || e)))} cfg={syncCfg.current} sync={sync} cryptoOK={cryptoOK()} onClose={() => setShowSync(false)} onPull={() => { if (window.confirm("서버에 있는 다른 기기 버전으로 이 기기 글을 바꿀까요?\n(이 기기 글은 🕑 예전 상태로에 보관돼요)")) doSync("pull", "pull"); }} onPush={() => { if (window.confirm("이 기기 글로 서버를 덮을까요?\n다른 기기는 다음에 열 때 이걸 받아요. (서버에 있던 건 🕑 예전 상태로에 보관)")) doSync("push", "push"); }}
         onLogin={async ({ email, password, pass, device, signup }) => {
           const j = await sbLogin(email.trim(), password, signup);
           if (!j?.access_token) throw new Error("가입은 됐는데 바로 로그인이 안 돼요. 수파베이스에서 Confirm email이 꺼져 있는지 확인해 주세요.");
@@ -5835,7 +5878,7 @@ export default function MemoApp() {
         </div><div className="tidy-sub" style={{ marginTop: 8 }}>칸 안에선 Tab = 다음 칸, Enter = 칸 안 줄바꿈</div></div>
         <div className="pefoot"><button className="gbtn" onClick={() => setTableMenu(false)}>닫기</button></div>
       </div></div>}
-      {intake && <IntakeBar data={intake} tags={tagList.slice().sort((a, b) => b[1] - a[1]).slice(0, 12).map(([l]) => l)} onOk={applyIntake} onSkip={() => setIntake(null)} />}
+      {intake && <IntakeBar key={intake.sid} data={intake} tags={tagList.slice().sort((a, b) => b[1] - a[1]).slice(0, 12).map(([l]) => l)} onOk={applyIntake} onSkip={() => setIntake(null)} />}
       {schedAsk && <SchedPick data={schedAsk} onOk={insertSched} onCancel={() => setSchedAsk(null)} />}
       {scrapMenu && <ScrapMenu data={scrapMenu} onAct={(a, v) => scrapAct(scrapMenu.sid, a, v)} onCancel={() => setScrapMenu(null)} />}
       {titlePick && <TitlePick data={titlePick} onPick={(ch) => applyTitle(titlePick.id, ch)} onCancel={() => setTitlePick(null)} />}
@@ -6019,7 +6062,7 @@ function SearchModal({ ed, hlMeta, people, archives, loadArchive, hlNames, other
   const pq = parseQuery(q);
   const active = !pq.empty || tag || per || slot || from || to;
   const results = !active ? [] : pool.filter((l) => {
-    if (!pq.empty && !matchQuery(l.text, pq)) return false;
+    if (!pq.empty && !matchQuery(l.text + " " + [...(l.tags || []), ...(l.ltags || [])].map((t) => "#" + t).join(" ") + " " + (l.people || []).map((p) => "@" + p).join(" "), pq)) return false;
     if (tag && !l.tags.includes(tag) && !(l.ltags || []).includes(tag)) return false;
     if (per && !l.people.includes(per)) return false;
     if (slot && !l.slots.includes(slot)) return false;
@@ -6206,6 +6249,7 @@ function LineEditor({ data, onSave, onDelete, onMove, onShift, onGrab, otherTabs
           {data.style === "wave" && style === "dashed" && <div className="tidy-sub" style={{ marginBottom: 6 }}>물결 → 점선: 완료로 기록돼요</div>}
           <div className="pefl">이름 {style === "bold" && <span style={{ color: "var(--muted)", fontWeight: 400 }}>(이름 붙은 중요선은 왼쪽 끝을 눌러 접기)</span>}</div>
           <input className="pein" value={name} onChange={(e) => setName(e.target.value)} placeholder="예: 늘보 설화 — [[이름]]으로 링크 가능" />
+          <button className={"gbtn" + (name.startsWith("📌") ? " primary" : "")} style={{ marginTop: 6 }} onClick={() => setName(name.startsWith("📌") ? name.replace(/^📌\s*/, "") : "📌 " + (name || "고정"))} title="이 구획을 화면 맨 위 고정 띠에 보이게 (이름 앞 📌로 저장)">{name.startsWith("📌") ? "📌 고정 풀기" : "📌 맨 위에 고정"}</button>
           <div className="pefl">태그 <span style={{ color: "var(--muted)", fontWeight: 400 }}>(아래 요소 전체에 적용)</span></div>
           <input className="pein" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="영어 표현 (공백으로 구분)" />
           <TagHint value={tags} onPick={setTags} />
@@ -6338,12 +6382,13 @@ function TablePick({ onOk, onCancel }) {
 }
 
 function IntakeBar({ data, tags, onOk, onSkip }) {
-  const [t, setT] = useState(data.title); const [sel, setSel] = useState([]); const [extra, setExtra] = useState("");
+  const [t, setT] = useState(data.title); const [sel, setSel] = useState(data.cur || []); const [extra, setExtra] = useState("");
   const all = [...sel.filter((x) => !tags.includes(x)), ...tags];
   const add = () => { const v = extra.trim().replace(/^#/, "").replace(/\s+/g, "_"); if (v && !sel.includes(v)) setSel([...sel, v]); setExtra(""); };
   return (
     <div className="intake">
       <div className="intake-h">📥 들어온 스크랩 — 태그·제목? <span className="intake-k">안 해도 그대로 들어가 있어요</span></div>
+      {data.peek && <div className="intake-k" style={{ margin: "-2px 0 6px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>「{data.peek}…」</div>}
       <input className="pein" value={t} onChange={(e) => setT(e.target.value)} placeholder="제목 (접었을 때 보이는 줄)" />
       <div className="intake-tags">{all.map((x) => <button key={x} className={"chipbtn" + (sel.includes(x) ? " on" : "")} onClick={() => setSel(sel.includes(x) ? sel.filter((y) => y !== x) : [...sel, x])}>#{x}</button>)}
         <input className="pein intake-new" value={extra} onChange={(e) => setExtra(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); add(); } }} onBlur={add} placeholder="+ 새 태그" /></div>
@@ -7032,7 +7077,11 @@ function DigestModal({ index, ed, moodMeta, bookmarkMeta, hlMeta, blockMeta, hlN
   const [bulkQuery, setBulkQuery] = useState("");
   const [bulkFn, setBulkFn] = useState(true); // 하이라이트 각주 포함
   const [bulkScrap, setBulkScrap] = useState(false); // 스크랩(남의 글) 포함
-  const [ckStatus, setCkStatus] = useState("all"); // all|open|done|moved
+  const [ckStatus, setCkStatus] = useState("all"); // (예전) all|open|done|moved
+  const [ckShow, setCkShow0] = useState(() => { try { return JSON.parse(localStorage.getItem("mmm:ckShow")) || { open: true, done: true, moved: false }; } catch { return { open: true, done: true, moved: false }; } });
+  const setCkShow = (k) => { const n = { ...ckShow, [k]: !ckShow[k] }; setCkShow0(n); try { localStorage.setItem("mmm:ckShow", JSON.stringify(n)); } catch {} };
+  // 태그 내보내기
+  const [tgCopied, setTgCopied] = useState(false); const [tgSel, setTgSel] = useState([]); const [tgAll, setTgAll] = useState(false); const [tgScope, setTgScope] = useState("line"); const [tgOff, setTgOff] = useState(() => new Set()); const [tgQ, setTgQ] = useState("");
   const [ckBasis, setCkBasis] = useState("created"); // created|done|due
   const [ckRange, setCkRange] = useState("all");
   const [lkDom, setLkDom] = useState(""); const [lkQ, setLkQ] = useState("");
@@ -7087,7 +7136,8 @@ function DigestModal({ index, ed, moodMeta, bookmarkMeta, hlMeta, blockMeta, hlN
   const bms = index.filter((a) => a.type === "bookmark" && inRange(bmDay(a)) && passFilter(a));
   const ckBasisDay = (a) => { const v = ckBasis === "done" ? (a.done ? a.checked : "") : ckBasis === "due" ? a.due : a.created; const m = (v || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[1] + m[2] + m[3] : ""; };
   const checksAll = index.filter((a) => a.type === "check" && passFilter(a));
-  const checks = checksAll.filter((a) => (ckStatus === "all" || (ckStatus === "open" ? !a.done && !a.moved : ckStatus === "done" ? a.done : a.moved && !a.done)) && (ckBasis !== "created" && !ckBasisDay(a) ? false : ckRange === "all" ? true : inRange(ckBasisDay(a), ckRange)));
+  const ckKind = (a) => (a.done ? "done" : a.moved ? "moved" : "open");
+  const checks = checksAll.filter((a) => ckShow[ckKind(a)] && (ckBasis !== "created" && !ckBasisDay(a) ? false : ckRange === "all" ? true : inRange(ckBasisDay(a), ckRange)));
   const DOM_ALIAS = { "youtu.be": "youtube.com", "m.youtube.com": "youtube.com", "x.com": "twitter.com", "mobile.twitter.com": "twitter.com", "m.blog.naver.com": "blog.naver.com", "n.news.naver.com": "news.naver.com", "m.news.naver.com": "news.naver.com" };
   const domOf = (u) => { const d = (u || "").replace(/^https?:\/\//, "").replace(/^www\./, "").split(/[/?#]/)[0].toLowerCase(); return DOM_ALIAS[d] || d.replace(/^m\./, ""); };
   const linksAll = index.filter((a) => a.type === "link" && passFilter(a));
@@ -7171,7 +7221,7 @@ function DigestModal({ index, ed, moodMeta, bookmarkMeta, hlMeta, blockMeta, hlN
       if (blks.length) { L.push("# 블럭"); blks.forEach((a) => L.push(`- ${a.title || a.label}  ${(a.snippet || "").trim()}`)); L.push(""); }
       if (bms.length) { L.push("# 북마크"); bms.forEach((a) => L.push(`- ${a.label}  ${(a.note || "").trim()}`)); }
     } else if (tab === "check") {
-      L.push(`[체크리스트 · ${{ all: "전체", open: "남음", done: "완료", moved: "넘김" }[ckStatus]} · ${{ created: "만든 날", done: "완료한 날", due: "마감일" }[ckBasis]} 기준 ${ckRange === "all" ? "전체" : ckRange === "month" ? monthVal : ckRange === "custom" ? `${cStart || "…"}~${cEnd || "…"}` : rangeLabel[ckRange]} · ${checks.length}개]`, "");
+      L.push(`[체크리스트 · ${[ckShow.open && "남음", ckShow.done && "완료", ckShow.moved && "넘김"].filter(Boolean).join("+") || "없음"} · ${{ created: "만든 날", done: "완료한 날", due: "마감일" }[ckBasis]} 기준 ${ckRange === "all" ? "전체" : ckRange === "month" ? monthVal : ckRange === "custom" ? `${cStart || "…"}~${cEnd || "…"}` : rangeLabel[ckRange]} · ${checks.length}개]`, "");
       checks.forEach((a) => L.push(`- [${a.done ? "x" : a.moved ? ">" : " "}] ${a.note || ""}  (만듦 ${a.created ? a.created.slice(5) : "—"}${a.due ? ", ⏰" + a.due.slice(5) : ""}${a.done && a.checked ? ", 완료 " + a.checked.slice(5) : ""})`));
     } else if (tab === "link") {
       L.push(`[링크${lkDom ? " · " + lkDom : ""}${lkQ.trim() ? ` · "${lkQ.trim()}"` : ""} · ${links.length}개]`, "");
@@ -7203,6 +7253,7 @@ function DigestModal({ index, ed, moodMeta, bookmarkMeta, hlMeta, blockMeta, hlN
             <button className={"vtab" + (tab === "color" ? " on" : "")} onClick={() => setTab("color")}>색별(의미)</button>
             <button className={"vtab" + (tab === "check" ? " on" : "")} onClick={() => setTab("check")}>☑ 체크</button>
             <button className={"vtab" + (tab === "link" ? " on" : "")} onClick={() => setTab("link")}>🔗 링크</button>
+            <button className={"vtab" + (tab === "tagx" ? " on" : "")} onClick={() => setTab("tagx")}># 태그</button>
             <button className={"vtab" + (tab === "bulk" ? " on" : "")} onClick={() => setTab("bulk")}>⇒ 뭉치</button>
           </span>
           <button className="gbtn" onClick={onClose}>닫기</button>
@@ -7268,7 +7319,7 @@ function DigestModal({ index, ed, moodMeta, bookmarkMeta, hlMeta, blockMeta, hlN
               </div>
               <div className="ckgroup-row">
                 <span className="digest-fl">상태</span>
-                {[["all", "전체"], ["open", "남음"], ["done", "완료"], ["moved", "넘김 ▷"]].map(([k, n]) => <button key={k} className={"chipbtn" + (ckStatus === k ? " on" : "")} onClick={() => setCkStatus(k)}>{n} {k === "all" ? checksAll.length : k === "open" ? checksAll.filter((c) => !c.done && !c.moved).length : k === "done" ? checksAll.filter((c) => c.done).length : checksAll.filter((c) => c.moved && !c.done).length}</button>)}
+                {[["open", "☐ 남음"], ["done", "☑ 완료"], ["moved", "▷ 넘긴 것(당긴 원래 자리)"]].map(([k, n]) => <button key={k} className={"chipbtn" + (ckShow[k] ? " on" : "")} aria-pressed={!!ckShow[k]} onClick={() => setCkShow(k)} title={ckShow[k] ? "포함 중 · 누르면 빼기" : "빠짐 · 누르면 넣기"}>{ckShow[k] ? "✓ " : "✕ "}{n} {checksAll.filter((c) => ckKind(c) === k).length}</button>)}
               </div>
               <div className="ckgroup-row">
                 <span className="digest-fl">날짜</span>
@@ -7336,6 +7387,31 @@ function DigestModal({ index, ed, moodMeta, bookmarkMeta, hlMeta, blockMeta, hlN
           </div>
         )}
 
+        {tab === "tagx" && (() => {
+          const root = ed?.current; if (!root) return null;
+          const L = collectLines(root).filter((l) => l.text.trim());
+          const cnt = {}; L.forEach((l) => new Set([...(l.tags || []), ...(l.ltags || [])]).forEach((t) => { cnt[t] = (cnt[t] || 0) + 1; }));
+          const allTags = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([t]) => t).filter((t) => !tgQ.trim() || t.toLowerCase().includes(tgQ.trim().toLowerCase()));
+          const hasT = (l, t) => (l.tags || []).includes(t) || (l.ltags || []).includes(t);
+          const hit = tgSel.length ? L.filter((l) => (tgAll ? tgSel.every((t) => hasT(l, t)) : tgSel.some((t) => hasT(l, t)))) : [];
+          const secOf = (n) => { if (!n) return null; let top = n.nodeType === 3 ? n : n; while (top.parentNode && top.parentNode !== root) top = top.parentNode; let a = top; while (a.previousSibling && !(a.previousSibling.nodeType === 1 && (a.previousSibling.classList?.contains("hr-divider") || a.previousSibling.classList?.contains("daybreak")))) a = a.previousSibling; const head = a.previousSibling || null; const box = document.createElement("div"); for (let x = a; x && !(x.nodeType === 1 && x !== a && (x.classList?.contains("hr-divider") || x.classList?.contains("daybreak"))); x = x.nextSibling) box.appendChild(x.cloneNode(true)); return { head, box }; };
+          let items;
+          if (tgScope === "line") items = hit.map((l, i) => ({ k: "l" + i, title: l.date || "", text: l.text.trim(), node: l.node }));
+          else { const seen = new Map(); hit.forEach((l) => { const s0 = secOf(l.node); if (!s0) return; const key = s0.head || "top"; if (seen.has(key)) return; const nm = s0.head?.getAttribute?.("data-name") || ""; const tm = s0.head?.getAttribute?.("data-time") || s0.head?.getAttribute?.("data-date") || l.date || ""; seen.set(key, { k: "s" + seen.size, title: [nm, tm.slice(0, 16)].filter(Boolean).join(" · "), text: cleanExportText(s0.box, hlMeta || {}, false, { chips: true }).replace(/\n{3,}/g, "\n\n").trim(), node: l.node }); }); items = [...seen.values()]; }
+          const chosen = items.filter((it) => !tgOff.has(it.k));
+          const out = () => { const head = `# ${tgSel.map((t) => "#" + t).join(tgAll ? " + " : " / ")} (${chosen.length})`; return [head, "", ...chosen.map((it) => tgScope === "line" ? `- ${it.text}${it.title ? `  (${it.title})` : ""}` : `## ${it.title || "구획"}\n${it.text}\n`)].join("\n").trim() + "\n"; };
+          const copy = (t) => { let ok = false; try { const ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select(); ok = document.execCommand("copy"); ta.remove(); } catch {} if (!ok) navigator.clipboard?.writeText(t); setTgCopied(true); setTimeout(() => setTgCopied(false), 1400); };
+          const file = () => { const b = new Blob([out()], { type: "text/markdown" }); const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `태그_${tgSel.join("_") || "모음"}_${new Date().toISOString().slice(0, 10)}.md`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+          return <div className="digest-body">
+            <div className="ckgroup-row"><span className="digest-fl">태그</span><input className="pein" style={{ maxWidth: 140, padding: "3px 8px" }} value={tgQ} onChange={(e) => setTgQ(e.target.value)} placeholder="태그 찾기" />{tgSel.length > 1 && <button className="chipbtn on" onClick={() => setTgAll(!tgAll)}>{tgAll ? "모두 붙은 것" : "하나라도 붙은 것"}</button>}</div>
+            <div className="tgx-tags">{allTags.slice(0, 60).map((t) => <button key={t} className={"chipbtn" + (tgSel.includes(t) ? " on" : "")} aria-pressed={tgSel.includes(t)} onClick={() => { setTgOff(new Set()); setTgSel(tgSel.includes(t) ? tgSel.filter((x) => x !== t) : [...tgSel, t]); }}>#{t} <small>{cnt[t]}</small></button>)}</div>
+            <div className="ckgroup-row"><span className="digest-fl">범위</span>{[["line", "줄만"], ["sec", "구획 전체"]].map(([k, n]) => <button key={k} className={"chipbtn" + (tgScope === k ? " on" : "")} onClick={() => { setTgScope(k); setTgOff(new Set()); }}>{n}</button>)}</div>
+            {!tgSel.length ? <div style={{ color: "var(--muted)", fontSize: 13, padding: "10px 2px" }}>위에서 태그를 고르면 붙은 줄(또는 구획)이 모여요.</div> : <>
+              <div className="digest-sum" style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}><span>{items.length}개 중 {chosen.length}개 고름</span><button className="gbtn" onClick={() => setTgOff(new Set())}>전부 고르기</button><button className="gbtn" onClick={() => setTgOff(new Set(items.map((i) => i.k)))}>전부 빼기</button><span style={{ flex: 1 }} /><button className="gbtn primary" onClick={() => copy(out())}>{tgCopied ? "복사됨" : "⧉ 고른 것 복사"}</button><button className="gbtn" onClick={file}>⤓ .md</button></div>
+              <div className="tgx-list">{items.map((it) => <label key={it.k} className={"tgx-i" + (tgOff.has(it.k) ? " off" : "")}><input type="checkbox" checked={!tgOff.has(it.k)} onChange={() => { const n = new Set(tgOff); n.has(it.k) ? n.delete(it.k) : n.add(it.k); setTgOff(n); }} /><span className="tgx-b">{it.title && <span className="digest-c">{it.title}</span>}<span className="tgx-t">{it.text}</span></span></label>)}</div>
+            </>}
+          </div>;
+        })()}
         {tab === "bulk" && (
           <div className="digest-body">
             <div className="ckgroup-row">
@@ -7399,7 +7475,43 @@ function PickCopy({ text, ed, hlMeta, fileName, onClose }) {
 }
 
 // ── 동기화 창 ─────────────────────────────────────────
-function SyncPanel({ cfg, sync, cryptoOK, onClose, onLogin, onUnlock, onSyncNow, onPull, onPush, onDevice, onOff, onOn, onLogout }) {
+// 보기 전용 화면: 구획을 카드 / 목록으로 (글은 그대로, 누르면 흐름 보기 그 자리로)
+function SectionView({ ed, mode, onGo, onMode }) {
+  const [open, setOpen] = useState(() => new Set());
+  const secs = useMemo(() => {
+    const root = ed?.current; if (!root) return [];
+    const kids = []; [...root.childNodes].forEach((c) => { if (c.nodeType === 1 && c.classList.contains("tf-wrap")) kids.push(...c.childNodes); else kids.push(c); });
+    const out = []; let cur = { head: null, nodes: [], day: "" }; let day = "";
+    const push = () => { const txt = cur.nodes.map((n) => (n.nodeType === 1 && n.tagName === "BR" ? "\n" : n.textContent || "")).join("").replace(/[\u200b\u2060-\u2064]/g, ""); if (!txt.trim() && !cur.head) return; const ts = new Set((cur.head?.getAttribute?.("data-tags") || "").split(" ").filter(Boolean)); cur.nodes.forEach((n) => { if (n.nodeType !== 1) return; const all = [n, ...(n.querySelectorAll ? n.querySelectorAll('[data-anchor="tag"]') : [])]; all.forEach((c) => { if (c.getAttribute?.("data-anchor") === "tag") ts.add(c.getAttribute("data-label")); }); }); const box = document.createElement("div"); cur.nodes.forEach((n) => box.appendChild(n.cloneNode(true))); box.querySelectorAll("[contenteditable]").forEach((x) => x.removeAttribute("contenteditable")); const b2 = box.cloneNode(true); b2.querySelectorAll('[data-anchor="tag"],[data-anchor="person"],.scrap-tags,[data-anchor="check"]').forEach((x) => x.remove()); b2.querySelectorAll("br").forEach((x) => x.replaceWith("\n")); const ttl = (b2.textContent || "").replace(/[\u200b\u2060-\u2064]/g, "").split("\n").map((x) => x.trim()).find(Boolean) || ""; out.push({ ttl, i: out.length, head: cur.head, first: cur.nodes[0] || cur.head, day: cur.day, no: cur.head?.getAttribute?.("data-no") || "", name: cur.head?.getAttribute?.("data-name") || "", time: cur.head?.getAttribute?.("data-time") || "", style: cur.head?.getAttribute?.("data-hrstyle") || "", tags: [...ts], text: txt.replace(/\n{2,}/g, "\n").trim(), html: box.innerHTML }); };
+    kids.forEach((c) => { if (c.nodeType === 1 && c.classList.contains("daybreak")) { push(); day = (c.getAttribute("data-date") || "").replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3"); cur = { head: null, nodes: [], day }; } else if (c.nodeType === 1 && c.classList.contains("hr-divider")) { push(); cur = { head: c, nodes: [], day }; } else cur.nodes.push(c); });
+    push(); return out;
+  }, [ed, mode]); // eslint-disable-line
+  const go = (sc) => onGo(sc.head || sc.first);
+  const toggle = (i) => { const n = new Set(open); n.has(i) ? n.delete(i) : n.add(i); setOpen(n); };
+  let lastDay = null;
+  return (
+    <div className={"secview svm-" + mode}>
+      <div className="sv-bar"><b>{mode === "cards" ? "카드 보기" : "목록 보기"}</b><span className="sv-k">보기 전용 · 누르면 그 자리로 가서 고쳐요 · 구획 {secs.length}개</span><span style={{ flex: 1 }} /><button className="gbtn" onClick={() => onMode(mode === "cards" ? "list" : "cards")}>{mode === "cards" ? "☰ 목록으로" : "▦ 카드로"}</button><button className="gbtn primary" onClick={() => onMode("flow")}>✕ 흐름으로</button></div>
+      <div className={mode === "cards" ? "sv-cards" : "sv-list"}>
+        {secs.slice().reverse().map((sc) => { const dayHead = sc.day !== lastDay ? (lastDay = sc.day, <div key={"d" + sc.i} className="sv-day">{sc.day || "날짜 전"}</div>) : null; const title = sc.name || sc.ttl || "(빈 구획)";
+          return <Fragment key={sc.i}>{dayHead}{mode === "cards"
+            ? <div className={"sv-card" + (sc.style === "bold" || sc.style === "double" ? " big" : "")}><button className="sv-h" onClick={() => go(sc)} title="그 자리로">{sc.no && <span className="sv-no">№{sc.no}</span>}<b>{sc.name || ""}</b>{sc.time && <span className="sv-m">{sc.time.slice(5, 16)}</span>}{sc.tags.slice(0, 4).map((t) => <span key={t} className="sv-m">#{t}</span>)}<span className="sv-go">↘</span></button><div className={"sv-body" + (open.has(sc.i) ? " full" : "")} dangerouslySetInnerHTML={{ __html: sc.html }} />{sc.text.length > 220 && <button className="sv-more" onClick={() => toggle(sc.i)}>{open.has(sc.i) ? "접기 ▴" : "더 보기 ▾"}</button>}</div>
+            : <div className="sv-row"><button className="sv-rh" onClick={() => toggle(sc.i)} aria-expanded={open.has(sc.i)}><span className="sv-ar">{open.has(sc.i) ? "▾" : "▸"}</span>{sc.no && <span className="sv-no">№{sc.no}</span>}<span className="sv-tt">{title}</span>{sc.tags.slice(0, 3).map((t) => <span key={t} className="sv-m">#{t}</span>)}{sc.time && <span className="sv-m">{sc.time.slice(11, 16)}</span>}</button>{open.has(sc.i) && <div className="sv-exp"><div className="sv-body full" dangerouslySetInnerHTML={{ __html: sc.html }} /><button className="gbtn" onClick={() => go(sc)}>↘ 그 자리로 가서 고치기</button></div>}</div>}</Fragment>; })}
+      </div>
+    </div>
+  );
+}
+function ServerSnaps({ cfg, onList, onRestore }) {
+  const [list, setList] = useState(null); const [err, setErr] = useState("");
+  const [, force] = useState(0);
+  if (cfg?.snapOff === "no-table" && !list) return <div className="sync-note" style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>🗄 서버 사본(7일)은 꺼져 있어요 · Supabase에 표 하나를 더 만들면 켜져요 (설정 기록 md의 "서버 사본" 칸) <button className="gbtn" onClick={async () => { setErr(""); try { setList(await onList()); force((v) => v + 1); } catch (e) { setErr("아직 표가 없어요: " + String(e?.message || e)); } }}>표 만들었어요 · 다시 확인</button>{err && <div style={{ color: "#B4593A" }}>{err}</div>}</div>;
+  return <div style={{ marginTop: 8 }}>
+    <button className="gbtn" onClick={async () => { setErr(""); try { setList(await onList()); } catch (e) { setErr(String(e?.message || e)); } }} title="하루 1개씩 7일치, 암호화된 채로 서버에 보관">🗄 서버 사본 (7일)</button>
+    {err && <div style={{ fontSize: 12, color: "#B4593A" }}>{err}</div>}
+    {list && (list.length ? <div className="snaplist">{list.map((r) => <div key={r.day} className="snaprow"><span>{r.day}</span><span style={{ color: "var(--muted)", fontSize: 12 }}>{r.device || "?"} · {(r.updated_at || "").slice(11, 16)} 기준</span><button className="gbtn" onClick={() => { if (window.confirm(`${r.day} 서버 사본으로 이 기기 글을 되돌릴까요?\n(지금 글은 🕑 예전 상태로에 보관 · 서버는 그대로)`)) onRestore(r.day); }}>되돌리기</button></div>)}</div> : <div style={{ fontSize: 12, color: "var(--muted)" }}>아직 서버 사본이 없어요 (오늘 한 번 올리면 생겨요)</div>)}
+  </div>;
+}
+function SyncPanel({ onListSnaps, onRestoreSnap, cfg, sync, cryptoOK, onClose, onLogin, onUnlock, onSyncNow, onPull, onPush, onDevice, onOff, onOn, onLogout }) {
   const logged = !!cfg?.sess;
   const [email, setEmail] = useState(cfg?.email || "");
   const [pw, setPw] = useState("");
@@ -7439,7 +7551,8 @@ function SyncPanel({ cfg, sync, cryptoOK, onClose, onLogin, onUnlock, onSyncNow,
             {sync.msg && <div className="tidy-sub">{sync.msg}</div>}
             {sync.status === "locked" && <><div className="pefl">암호화 문구</div><input className="pein" type="password" value={pass} onChange={(e) => setPass(e.target.value)} /><button className="gbtn primary" style={{ marginTop: 6 }} onClick={() => onUnlock(pass)}>열기</button></>}
             {cfg.on && <><div className="pefl" style={{ marginTop: 10 }}>한쪽으로 맞추기 <span style={{ color: "var(--muted)", fontWeight: 400 }}>(바뀌는 쪽 글은 🕑 예전 상태로에 보관)</span></div>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><button className="gbtn" onClick={onPull} title="다른 기기에서 쓴 최신본을 받아서 이 기기 글을 바꿔요">⬇ 다른 기기 걸로 이 기기 바꾸기</button><button className="gbtn" onClick={onPush} title="이 기기 글을 서버 정본으로">⬆ 이 기기 걸로 서버 덮기</button></div></>}
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><button className="gbtn" onClick={onPull} title="다른 기기에서 쓴 최신본을 받아서 이 기기 글을 바꿔요">⬇ 다른 기기 걸로 이 기기 바꾸기</button><button className="gbtn" onClick={onPush} title="이 기기 글을 서버 정본으로">⬆ 이 기기 걸로 서버 덮기</button></div>
+            <ServerSnaps cfg={cfg} onList={onListSnaps} onRestore={onRestoreSnap} /></>}
             <div className="pefl" style={{ marginTop: 10 }}>이 기기 이름</div>
             <div style={{ display: "flex", gap: 6 }}><input className="pein" value={device} onChange={(e) => setDevice(e.target.value)} /><button className="gbtn" onClick={() => onDevice(device)}>저장</button></div>
             <div className="tidy-sub" style={{ marginTop: 10 }}>열 때, 앱으로 돌아올 때, 쓰다가 20초 쉬면 맞춰요. 끊겨도 이 기기에 계속 저장되고, 연결되면 다시 맞춰요. 두 기기에서 따로 고쳤으면 한쪽은 🕑 예전 상태로에 보관돼요.</div>
@@ -7763,7 +7876,9 @@ const CSS = `
 .memoroot.mode-light { --paper:#F6F3EC; --bar:#FBF9F3; --bar2:#F1ECE0; --ink:#2A2724; --muted:#8A8172; --line:#DDD6C7; --chip-bg:#EFE7D6; --field:#ffffff; }
 .memoroot.mode-light.tone-ink { --paper:#F5F5F2; --bar:#FAFAF8; --bar2:#EAEBEF; --ink:#1F2430; --muted:#666B7A; --line:#D9DBE2; --chip-bg:#E4E6ED; --field:#ffffff; --accent:#3A4FA0; }
 .memoroot.mode-dark { --accent:#E39A6C; }
-.tonepick{ display:flex; align-items:center; gap:4px; cursor:default; }
+.tonepick{ display:flex; align-items:center; gap:4px; cursor:default; flex-wrap:wrap; }
+.hm-sub, .hm-mini, .tonepick{ grid-column:1 / -1; }
+.hm-mini{ justify-self:start; }
 .memoroot.mode-dark { --paper:#1E1B18; --bar:#26221E; --bar2:#221E1A; --ink:#E7E0D4; --muted:#9A9182; --line:#3A342D; --chip-bg:#332D26; --field:#2A2622; }
 .pal-pastel { --h1:#FFF176; --h2:#A7E8F0; --h3:#C5E886; --h4:#F3B0D4; --h5:#FFCBA4; --f1:#2A2724; --f2:#C0392B; --f3:#2E7D4F; --f4:#2662B0; --f5:#7E3F98; --f1ink:#2A2724; --f2ink:#C0392B; --f3ink:#2E7D4F; --f4ink:#2662B0; --f5ink:#7E3F98; }
 .pal-pastel.mode-dark { --f1:#E7E0D4; --f2:#F0837A; --f3:#7ECCA0; --f4:#7FB4EC; --f5:#C79BDD; }
@@ -7839,6 +7954,8 @@ const CSS = `
 .bm-dot:hover{ background:rgba(201,154,58,0.18); }
 .bm-dot:active{ background:rgba(201,154,58,0.3); }
 .amark-person{ background:var(--lblbg); color:var(--lblfg); border-radius:3px; padding:0 4px 0 2px; }
+.mode-dark .amark-tag, .mode-dark .amark-person{ background:color-mix(in srgb, var(--lblbg) 26%, #1E1B18); color:color-mix(in srgb, var(--lblbg) 70%, #ffffff); }
+.bigdoc{ color:#B4593A; cursor:help; }
 .amark-person::before{ content:"@"; opacity:.55; font-weight:700; margin-right:1px; }
 .amark-person[data-kind="fic"]::before{ content:"@@"; letter-spacing:-2px; padding-right:2px; }
 [data-anchor].flash{ animation:fl 1.2s ease; }
@@ -8221,6 +8338,46 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .hm-sub{ display:flex; flex-wrap:wrap; gap:4px; padding:2px 10px 6px 28px; }
 .hm-chip{ border:1px solid var(--line); background:transparent; border-radius:10px; padding:1px 7px; font-size:11.5px; cursor:pointer; color:var(--muted); font-family:inherit; text-decoration:line-through; }
 .hm-chip.on{ color:var(--ink); text-decoration:none; background:color-mix(in srgb, var(--accent) 12%, transparent); }
+.pinbar{ position:sticky; top:0; z-index:5; margin:0 0 6px; background:var(--bar); border-bottom:1px solid var(--line); }
+.pinbar-h{ width:100%; text-align:left; border:none; background:transparent; padding:6px 14px; font-size:12.5px; color:var(--ink); cursor:pointer; font-family:inherit; display:flex; gap:8px; align-items:baseline; }
+.pinbar-t{ color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+.pinbar-l{ display:flex; gap:8px; overflow-x:auto; padding:0 12px 10px; scrollbar-width:thin; }
+.pincard{ flex:0 0 min(260px, 78vw); border:1px solid var(--line); border-radius:8px; background:var(--paper); max-height:170px; overflow:hidden; }
+.pincard-h{ width:100%; display:flex; gap:6px; align-items:baseline; flex-wrap:wrap; border:none; border-bottom:1px solid var(--line); background:transparent; padding:6px 10px; font-size:13px; text-align:left; cursor:pointer; font-family:inherit; color:var(--ink); }
+.pincard-m{ font-size:11px; color:var(--muted); }
+.pincard-go{ margin-left:auto; color:var(--muted); }
+.pincard-b{ padding:6px 10px; font-size:13px; line-height:1.55; color:var(--ink); white-space:pre-wrap; overflow:hidden; }
+.snaplist{ display:flex; flex-direction:column; gap:4px; margin-top:6px; }
+.snaprow{ display:flex; gap:8px; align-items:center; font-size:13px; } .snaprow .gbtn{ margin-left:auto; }
+.tgx-tags{ display:flex; flex-wrap:wrap; gap:4px; max-height:120px; overflow:auto; padding:2px 0 6px; }
+.tgx-list{ display:flex; flex-direction:column; gap:2px; max-height:46vh; overflow:auto; border-top:1px solid var(--line); padding-top:4px; }
+.tgx-i{ display:flex; gap:8px; align-items:flex-start; padding:6px 4px; border-bottom:1px solid var(--line); cursor:pointer; font-size:13px; }
+.tgx-i.off{ opacity:0.45; }
+.tgx-b{ display:flex; flex-direction:column; gap:2px; min-width:0; }
+.tgx-t{ white-space:pre-wrap; word-break:break-word; line-height:1.5; max-height:9em; overflow:hidden; }
+.editor.ed-away{ display:none !important; }
+.secview{ padding:0 0 40px; flex:1; min-height:0; overflow:auto; }
+.sv-bar{ position:sticky; top:0; z-index:4; display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:8px 14px; background:var(--bar); border-bottom:1px solid var(--line); font-size:13px; }
+.sv-k{ color:var(--muted); font-size:12px; }
+.sv-day{ font-size:12px; font-weight:600; color:var(--accent); letter-spacing:0.5px; padding:14px 16px 4px; border-bottom:2px solid color-mix(in srgb, var(--accent) 50%, transparent); grid-column:1 / -1; }
+.sv-cards{ display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:10px; padding:6px 14px; }
+.sv-card{ border:1px solid var(--line); border-radius:8px; background:var(--bar); overflow:hidden; display:flex; flex-direction:column; }
+.sv-card.big{ border-color:color-mix(in srgb, var(--ink) 45%, transparent); }
+.sv-h, .sv-rh{ display:flex; gap:6px; align-items:baseline; flex-wrap:wrap; width:100%; border:none; background:transparent; padding:7px 10px; font-size:13px; text-align:left; cursor:pointer; font-family:inherit; color:var(--ink); }
+.sv-h{ border-bottom:1px solid var(--line); }
+.sv-no{ font-size:11px; color:var(--muted); }
+.sv-m{ font-size:11px; color:var(--muted); }
+.sv-go{ margin-left:auto; color:var(--muted); }
+.sv-body{ padding:8px 12px; font-size:14px; line-height:1.65; max-height:13em; overflow:hidden; white-space:normal; word-break:break-word; }
+.sv-body.full{ max-height:none; }
+.sv-body .scrap{ margin:4px 0; }
+.sv-more{ border:none; background:none; color:var(--muted); font-size:12px; padding:2px 12px 8px; text-align:left; cursor:pointer; font-family:inherit; }
+.sv-list{ padding:0 8px; }
+.sv-row{ border-bottom:1px solid var(--line); }
+.sv-rh{ flex-wrap:nowrap; }
+.sv-ar{ color:var(--muted); width:1em; }
+.sv-tt{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sv-exp{ padding:0 8px 10px 28px; }
 .calsoon{ display:flex; gap:4px; flex-wrap:wrap; align-items:center; padding:2px 2px 6px; font-size:12px; }
 .calsoon-h{ color:var(--muted); margin-right:2px; }
 .calsoon-i{ border:1px solid var(--line); background:transparent; border-radius:10px; padding:1px 8px; font-size:11.5px; cursor:pointer; color:var(--ink); font-family:inherit; }
@@ -8255,6 +8412,11 @@ b.md-h[data-h="3"]{ font-size:1.06em; }
 .tfbar .chipbtn{ font-size:11.5px; padding:1px 7px; }
 .scrap{ position:relative; }
 .scrap-tags{ display:inline; }
+.fold-wrap .scrap[data-folded="1"]{ height:auto; padding:5px 10px 5px 12px; font-size:0; line-height:0; }
+.fold-wrap .scrap[data-folded="1"] > :not(.scrap-tags){ display:none !important; }
+.fold-wrap .scrap[data-folded="1"]::before{ position:static; display:inline; white-space:normal; overflow:visible; font-size:11.5px; line-height:1.6; word-break:break-all; }
+.fold-wrap .scrap[data-folded="1"] > .scrap-tags{ position:static !important; display:inline !important; white-space:normal !important; max-width:none !important; overflow:visible !important; font-size:11.5px !important; line-height:1.6; margin-left:6px; }
+.hm-mini{ border:none; background:none; color:var(--muted); font-size:11.5px; cursor:pointer; padding:0 10px 4px 28px; font-family:inherit; text-align:left; }
 .scrap[data-folded="1"] > .scrap-tags{ position:absolute; top:2px; right:8px; max-width:45%; white-space:nowrap; overflow:hidden; font-size:0.8em; }
 .tagco{ font-size:10.5px; color:var(--accent); margin-left:6px; opacity:0.85; }
 .tagwhen{ font-size:10px; color:var(--muted); margin-left:6px; white-space:nowrap; opacity:0.8; }
