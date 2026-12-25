@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.45.1"; // 업데이트마다 올림
+const VERSION = "0.45.2"; // 업데이트마다 올림
 const BUILD = "2026-12-25"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -3110,7 +3110,7 @@ export default function MemoApp() {
     const frag = document.createDocumentFragment();
     frag.appendChild(document.createElement("br"));
     frag.appendChild(makeDivider("dashed"));
-    const hdr = document.createElement("div"); hdr.textContent = `⟲ ${opt.auto ? "못 끝낸 것 넘어옴" : "오늘로 당김"} · ${stamp}`; frag.appendChild(hdr);
+    const hdr = document.createElement("div"); hdr.textContent = `⟲ ${opt.auto ? "미완 이월" : "당김"} ${ids.length}건 · ${stamp}`; frag.appendChild(hdr);
     let n = 0; const seen = new Set(); const hlAdd = {};
     ids.forEach((id) => {
       const el = ed.current.querySelector(`[data-anchor="check"][data-id="${id}"]`);
@@ -8050,8 +8050,8 @@ const CSS = `
 .memoroot { --accent:#C4785A; font-family:'Iowan Old Style','Apple SD Gothic Neo','Noto Serif KR',Georgia,serif; }
 .memoroot.mode-light { --paper:#F6F3EC; --bar:#FBF9F3; --bar2:#F1ECE0; --ink:#2A2724; --muted:#8A8172; --line:#DDD6C7; --chip-bg:#EFE7D6; --field:#ffffff; }
 .memoroot.mode-light.tone-ink { --paper:#FDFDFB; --bar:#F2F4F8; --bar2:#E4E8F0; --ink:#141925; --muted:#5A6172; --line:#CDD3DE; --chip-bg:#E8ECF4; --field:#ffffff; --accent:#2D49B0; }
-.tone-ink .editor{ color:#1A2030; }
-.tone-ink .hm, .tone-ink .gbtn{ color:#1A2030; }
+.mode-light.tone-ink .editor{ color:#1A2030; }
+.mode-light.tone-ink .hm, .mode-light.tone-ink .gbtn{ color:#1A2030; }
 .memoroot.mode-dark { --accent:#E39A6C; }
 .tonepick{ display:flex; align-items:center; gap:4px; cursor:default; flex-wrap:wrap; }
 .hm-sub, .hm-mini, .tonepick{ grid-column:1 / -1; }
