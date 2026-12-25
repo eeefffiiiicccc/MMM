@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.44.2"; // 업데이트마다 올림
+const VERSION = "0.45.0"; // 업데이트마다 올림
 const BUILD = "2026-12-25"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -153,12 +153,31 @@ const snsSet = (k, v) => { try { const o = JSON.parse(localStorage.getItem("mmm:
 const ymd = (d) => d && !isNaN(d) ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : "";
 const unHtml = (h) => { const d = document.createElement("div"); d.innerHTML = (h || "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>\s*<p>/gi, "\n\n"); return (d.textContent || "").trim(); };
 async function getJSON(url, ms = 8000) { const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms); try { const r = await fetch(url, { signal: ctl.signal }); if (!r.ok) return null; return await r.json(); } catch { return null; } finally { clearTimeout(t); } }
+const xMode = () => { try { return localStorage.getItem("mmm:xThread") || "ask"; } catch { return "ask"; } }; // ask | all | one
+const xPost = (st, fallbackHandle) => { if (!st || !st.text && !(st.media && (st.media.all || st.media.photos))) return null; const d = st.created_timestamp ? new Date(st.created_timestamp * 1000) : (st.created_at ? new Date(st.created_at) : null); const h = (st.author && st.author.screen_name) || fallbackHandle || ""; return { id: String(st.id || ""), text: st.text || "", handle: h, name: (st.author && st.author.name) || "", date: ymd(d), ts: st.created_timestamp || (d ? d.getTime() / 1000 : 0), url: st.url || (st.id ? `https://x.com/${h}/status/${st.id}` : ""), media: [...((st.media && (st.media.photos || st.media.all)) || [])].map((x) => x.url).filter(Boolean) }; };
 async function fetchTweet(url) {
   const m = (url || "").trim().match(TWEET_RE); if (!m) return null;
+  const base = `https://x.com/${m[1]}/status/${m[2]}`;
+  // 타래: 글쓴이 본인이 이어 단 글들 (v2 /thread) · 안 되면 글 하나만 (v1)
+  if (xMode() !== "one") {
+    const j2 = await getJSON(`https://api.fxtwitter.com/2/thread/${m[2]}`, 10000);
+    const focal = xPost(j2 && j2.status, m[1]);
+    if (focal) {
+      const all = [focal, ...((j2.thread || []).map((x) => xPost(x, m[1])).filter(Boolean))];
+      const seen = new Set(); const list = all.filter((p) => p.handle.toLowerCase() === focal.handle.toLowerCase() && p.id && !seen.has(p.id) && seen.add(p.id)).sort((a, b) => a.ts - b.ts);
+      return { icon: "𝕏", text: focal.text, handle: focal.handle, name: focal.name, date: focal.date, url: base, media: focal.media, thread: list.length > 1 ? list : null, focalId: focal.id };
+    }
+  }
   const j = await getJSON(`https://api.fxtwitter.com/${m[1]}/status/${m[2]}`); const tw = j && j.tweet; if (!tw || !tw.text) return null;
-  const d = tw.created_timestamp ? new Date(tw.created_timestamp * 1000) : (tw.created_at ? new Date(tw.created_at) : null);
-  const media = [...((tw.media && (tw.media.photos || tw.media.all)) || [])].map((x) => x.url).filter(Boolean);
-  return { icon: "𝕏", text: tw.text, handle: (tw.author && tw.author.screen_name) || m[1], name: (tw.author && tw.author.name) || "", date: ymd(d), url: `https://x.com/${m[1]}/status/${m[2]}`, media };
+  const p = xPost(tw, m[1]);
+  return { icon: "𝕏", text: p.text, handle: p.handle, name: p.name, date: p.date, url: base, media: p.media };
+}
+// 타래에서 고른 글들을 스크랩 하나로
+function joinThread(tw, picked) {
+  if (!picked || picked.length < 2) { const p = picked && picked[0]; return p ? { ...tw, text: p.text, media: p.media, date: p.date, url: p.url || tw.url, thread: null } : { ...tw, thread: null }; }
+  const n = picked.length;
+  const text = picked.map((p, i) => `(${i + 1}/${n}) ${p.text}${p.media.length ? "\n" + p.media.map((u) => "🖼 " + u).join("\n") : ""}`).join("\n\n");
+  return { ...tw, text, media: [], date: picked[0].date, url: picked[0].url || tw.url, title: picked[0].text.replace(/https?:\/\/\S+/g, "").trim(), threadN: n, thread: null };
 }
 // 주소 하나 → { icon, text, handle, name, date, url, media, title?, linkOnly? } · 못 읽으면 null (그땐 링크로)
 async function fetchSocial(url0) {
@@ -991,6 +1010,8 @@ export default function MemoApp() {
   const openTagExport = (tags) => { setDigestTags(tags); setDigestKey((k) => k + 1); setDigestTab("tagx"); setShowDigest(true); };
   const [viewMode, setViewMode0] = useState(() => { try { return localStorage.getItem("mmm:viewMode") || "flow"; } catch { return "flow"; } });
   const setViewMode = (v) => { setViewMode0(v); try { localStorage.setItem("mmm:viewMode", v); } catch {} };
+  const [threadPick, setThreadPick] = useState(null);
+  const confirmThread = (picked) => { const tp = threadPick; setThreadPick(null); if (!tp) return; const tw = joinThread(tp.tw, picked); if (tp.at) { const s1 = window.getSelection(); s1.removeAllRanges(); s1.addRange(tp.at); savedSel.current = tp.at; } const box = buildTweetScrap(tw); insertNodeAtCaret(box, false); const br = document.createElement("br"); box.after(br); onInput(); flash(picked.length > 1 ? `타래 ${picked.length}개를 스크랩 하나로` : "글 하나만 스크랩으로"); openIntake(box); };
   const [capTab, setCapTab] = useState(""); const [, setTick] = useState(0); const [snsOpen, setSnsOpen] = useState(false);
   const [capOn, setCapOn0] = useState(() => { try { return localStorage.getItem("mmm:capOn") === "1"; } catch { return false; } });
   const setCapOn = (v) => { setCapOn0(v); try { localStorage.setItem("mmm:capOn", v ? "1" : "0"); } catch {} };
@@ -1367,6 +1388,8 @@ export default function MemoApp() {
       fetchSocial(text).then((tw) => {
         if (at) { const s1 = window.getSelection(); s1.removeAllRanges(); s1.addRange(at); savedSel.current = at; }
         if (!tw) { document.execCommand("insertText", false, cleanShareText(text.trim())); onInput(); flash("내용을 못 가져와서 링크로만 넣었어요"); return; }
+        if (tw.thread && xMode() === "ask") { setThreadPick({ tw, at, label: sns0.label }); return; }
+        if (tw.thread) tw = joinThread(tw, tw.thread);
         const box = buildTweetScrap(tw); insertNodeAtCaret(box, false); const br = document.createElement("br"); box.after(br);
         onInput(); flash(tw.linkOnly ? `${sns0.label}: 밖에서 본문을 못 읽는 곳이라 칸만 · 본문은 직접 붙여 주세요` : `${sns0.label} 글을 스크랩으로`); openIntake(box);
       });
@@ -4454,7 +4477,7 @@ export default function MemoApp() {
     const who = tw.handle ? (tw.icon === "𝕏" || tw.icon === "🧵" ? "@" : "") + tw.handle : (tw.site || "");
     box.appendChild(document.createTextNode("출처: "));
     const lk = buildChip("link", who || defaultLinkLabel(tw.url), { "data-url": tw.url }); renderLinkChip(lk); box.appendChild(lk);
-    const tail = `${tw.name ? " (" + tw.name + ")" : ""}${tw.date ? " · 작성 " + tw.date : ""}`; if (tail) box.appendChild(document.createTextNode(tail));
+    const tail = `${tw.name ? " (" + tw.name + ")" : ""}${tw.date ? " · 작성 " + tw.date : ""}${tw.threadN ? ` · 타래 ${tw.threadN}개` : ""}`; if (tail) box.appendChild(document.createTextNode(tail));
     const first = (tw.text.split("\n").find((l) => l.trim()) || "").replace(/https?:\/\/\S+/g, "").trim();
     const ttl = (tw.title || first || (tw.linkOnly ? tw.site || "" : "")); box.setAttribute("data-title", `${tw.icon || "𝕏"} ${tw.handle || tw.site || ""}${ttl ? " · " + ttl.slice(0, 26) + (ttl.length > 26 ? "…" : "") : ""}`.replace(/\s+/g, " ").trim()); box.setAttribute("data-date", nowStamp());
     return box;
@@ -4476,7 +4499,7 @@ export default function MemoApp() {
     const sh = pendingShare.current; if (!sh || !ed.current) return; pendingShare.current = null;
     { const only = [sh.title, sh.text, sh.url].filter(Boolean).join(" ").match(/https?:\/\/\S+/g) || []; const words = [sh.title, sh.text, sh.url].filter(Boolean).join(" ").replace(/https?:\/\/\S+/g, "").trim();
       const u = only.find((x) => snsSiteOf(x));
-      if (u && snsOn(snsSiteOf(u).k) && words.length < 40) { const tw = await fetchSocial(u); if (tw) { maybeDaybreak(); const box = buildTweetScrap(tw); const lc = ed.current.lastChild; if (lc && !(lc.nodeType === 1 && lc.tagName === "BR")) ed.current.appendChild(document.createElement("br")); ed.current.appendChild(box); ed.current.appendChild(document.createElement("br")); onInput(); setTimeout(() => box.scrollIntoView({ block: "center" }), 60); flash("📥 공유받은 엑스 글을 스크랩으로"); openIntake(box); return; } } }
+      if (u && snsOn(snsSiteOf(u).k) && words.length < 40) { let tw = await fetchSocial(u); if (tw) { if (tw.thread) tw = joinThread(tw, tw.thread); maybeDaybreak(); const box = buildTweetScrap(tw); const lc = ed.current.lastChild; if (lc && !(lc.nodeType === 1 && lc.tagName === "BR")) ed.current.appendChild(document.createElement("br")); ed.current.appendChild(box); ed.current.appendChild(document.createElement("br")); onInput(); setTimeout(() => box.scrollIntoView({ block: "center" }), 60); flash("📥 공유받은 엑스 글을 스크랩으로"); openIntake(box); return; } } }
     const raw = plainRules(cleanShareText([sh.title, sh.text, sh.url].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i && !(i > 0 && a.slice(0, i).some((p) => p.includes(v)))).join("\n")));
     if (!raw.trim()) return;
     maybeDaybreak();
@@ -5198,7 +5221,7 @@ export default function MemoApp() {
               <button className="hm" onClick={() => { const order = ["both", "band", "shade", "off"]; const nx = order[(order.indexOf(bandMode) + 1) % 4]; setBandMode(nx); flash({ both: "구획: 태그색 띠 + 번갈아 바탕", band: "구획: 태그색 띠만", shade: "구획: 번갈아 바탕만", off: "구획 표시 끔" }[nx]); }} title="누를 때마다: 띠+바탕 → 띠만 → 바탕만 → 끔 (점선·중요선·물결선은 그대로)">▏구획 표시 <small>{{ both: "띠+바탕", band: "띠만", shade: "바탕만", off: "꺼짐" }[bandMode]}</small></button>
               {(bandMode === "both" || bandMode === "shade") && <div className="hm-sub">{[[2, "아주 연하게"], [4, "연하게"], [7, "보통"]].map(([v, l]) => <button key={v} className={"hm-chip" + (shadeLv === v ? " on" : "")} style={{ textDecoration: "none" }} onClick={() => setShadeLv(v)}>바탕 {l}</button>)}</div>}
               <button className="hm" onClick={(e) => { e.stopPropagation(); setSnsOpen(!snsOpen); }} aria-expanded={snsOpen} title="SNS 글 주소만 붙여도 본문을 가져와 스크랩으로 · 외부 서비스(fxtwitter, bsky 공개 API, noembed 등)에 주소만 보냄">🔗 SNS 주소 → 내용 <small>{snsOn() ? "켜짐" : "꺼짐"} {snsOpen ? "▴" : "▾"}</small></button>
-              {snsOpen && <div className="hm-sub sns-in"><button className={"hm-chip" + (snsOn() ? " on" : "")} style={{ textDecoration: "none", fontWeight: 600 }} onClick={(e) => { e.stopPropagation(); const on = snsOn(); try { localStorage.setItem("mmm:snsFetch", on ? "0" : "1"); } catch {} setTick((v) => v + 1); }}>{snsOn() ? "전체 켜짐" : "전체 꺼짐"}</button>{snsOn() && SNS_SITES.map((x) => <button key={x.k} className={"hm-chip" + (snsOn(x.k) ? " on" : "")} onClick={(e) => { e.stopPropagation(); snsSet(x.k, !snsOn(x.k)); setTick((v) => v + 1); }} title={x.linkOnly ? "본문은 밖에서 못 읽어요 · 출처 달린 빈 스크랩 칸 + 제목·태그 띠만" : "본문 가져오기"}>{x.label}{x.linkOnly ? " (칸만)" : ""}</button>)}</div>}
+              {snsOpen && <div className="hm-sub sns-in"><button className={"hm-chip" + (snsOn() ? " on" : "")} style={{ textDecoration: "none", fontWeight: 600 }} onClick={(e) => { e.stopPropagation(); const on = snsOn(); try { localStorage.setItem("mmm:snsFetch", on ? "0" : "1"); } catch {} setTick((v) => v + 1); }}>{snsOn() ? "전체 켜짐" : "전체 꺼짐"}</button>{snsOn() && snsOn("x") && <span className="hm-chip" style={{ textDecoration: "none", cursor: "default" }}>𝕏 타래: {[["ask", "묻기"], ["all", "전부"], ["one", "글 하나만"]].map(([k, l]) => <button key={k} className={"hm-chip" + (xMode() === k ? " on" : "")} style={{ textDecoration: "none", marginLeft: 3 }} onClick={(e) => { e.stopPropagation(); try { localStorage.setItem("mmm:xThread", k); } catch {} setTick((v) => v + 1); }}>{l}</button>)}</span>}{snsOn() && SNS_SITES.map((x) => <button key={x.k} className={"hm-chip" + (snsOn(x.k) ? " on" : "")} onClick={(e) => { e.stopPropagation(); snsSet(x.k, !snsOn(x.k)); setTick((v) => v + 1); }} title={x.linkOnly ? "본문은 밖에서 못 읽어요 · 출처 달린 빈 스크랩 칸 + 제목·태그 띠만" : "본문 가져오기"}>{x.label}{x.linkOnly ? " (칸만)" : ""}</button>)}</div>}
               <button className="hm" onClick={() => setShowSync(true)} title="폰·컴 동기화 (암호화)">☁ 동기화 <small>{sync.status === "off" ? "꺼짐" : sync.status === "ok" ? "켜짐" : sync.status === "busy" ? "중…" : "확인"}</small></button>
               <button className="hm" onClick={() => setShowPan(true)} title="불판: 백업·불판 갈기·옛 불판">🔥불판 <small>백업·갈기</small></button>
               <button className="hm" onClick={() => backupBundle()} title="백업 묶음: .json(무손실) + .md(읽기용) — 폰에선 공유 창으로">⤓ 백업 묶음</button>
@@ -5906,6 +5929,7 @@ export default function MemoApp() {
       </div></div>}
       {intake && <IntakeBar key={intake.sid} data={intake} tags={tagList.slice().sort((a, b) => b[1] - a[1]).slice(0, 12).map(([l]) => l)} onOk={applyIntake} onSkip={() => setIntake(null)} />}
       {schedAsk && <SchedPick data={schedAsk} onOk={insertSched} onCancel={() => setSchedAsk(null)} />}
+      {threadPick && <ThreadPick data={threadPick} onOk={confirmThread} onCancel={() => setThreadPick(null)} />}
       {scrapMenu && <ScrapMenu data={scrapMenu} onAct={(a, v) => scrapAct(scrapMenu.sid, a, v)} onCancel={() => setScrapMenu(null)} />}
       {titlePick && <TitlePick data={titlePick} onPick={(ch) => applyTitle(titlePick.id, ch)} onCancel={() => setTitlePick(null)} />}
       {blockEditor && <BlockEditor data={blockEditor} onToScrap={() => { const id = blockEditor.id; setBlockEditor(null); blockToScrap(id); }} onPickTitle={() => { const b = ed.current?.querySelector(`[data-anchor="block"][data-id="${blockEditor.id}"]`); setBlockEditor(null); if (b) openTitlePick(b); }} onAddDesc={() => { const id = blockEditor.id; setBlockEditor(null); setTimeout(() => addDescLine(id), 0); }} onSave={saveBlock} onCancel={() => setBlockEditor(null)} onJump={() => { jump(blockEditor.id); setBlockEditor(null); }} onReselect={() => startReselectBlock(blockEditor.id)} onDissolve={(keep) => { dissolveBlock(blockEditor.id, keep); setBlockEditor(null); }} onFold={() => toggleFold(blockEditor.id)} onConvert={(to) => { convertAnchor(blockEditor.id, to); setBlockEditor(null); }} onAddLink={(tgt) => addBlockLink(blockEditor.label, tgt)} onRemoveLink={(tgt) => removeBlockLink(blockEditor.label, tgt)} onJumpLabel={(l) => { jumpToLabel(l); setBlockEditor(null); }} onRead={() => { openReadBlock(blockEditor.id); setBlockEditor(null); }} onExport={() => { openBlockExport(blockEditor.id); setBlockEditor(null); }} people={people} tags={tagList.map(([l]) => l)} />}
@@ -6443,6 +6467,32 @@ function SchedPick({ data, onOk, onCancel }) {
   );
 }
 
+function ThreadPick({ data, onOk, onCancel }) {
+  const list = data.tw.thread || []; const fi = Math.max(0, list.findIndex((p) => p.id === data.tw.focalId));
+  const [sel, setSel] = useState(() => new Set(list.map((_, i) => i)));
+  const tog = (i) => { const n = new Set(sel); n.has(i) ? n.delete(i) : n.add(i); setSel(n); };
+  const range = (a, b) => setSel(new Set(list.map((_, i) => i).filter((i) => i >= a && i <= b)));
+  const picked = list.filter((_, i) => sel.has(i));
+  return (
+    <div className="overlay" onClick={onCancel}>
+      <div className="peditor" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520, width: "min(520px,95vw)" }}>
+        <div className="pehead"><b>𝕏 타래 {list.length}개</b><span style={{ fontSize: 11, color: "var(--muted)" }}>@{data.tw.handle} 본인이 이어 단 글 · 고른 것만 스크랩 하나로</span></div>
+        <div className="pebody">
+          <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 6 }}>
+            <button className="chipbtn" onClick={() => range(0, list.length - 1)}>전부</button>
+            <button className="chipbtn" onClick={() => range(fi, fi)}>붙인 글만</button>
+            <button className="chipbtn" onClick={() => range(0, fi)}>처음~붙인 글</button>
+            <button className="chipbtn" onClick={() => range(fi, list.length - 1)}>붙인 글~끝</button>
+            <button className="chipbtn" onClick={() => setSel(new Set())}>다 빼기</button>
+          </div>
+          <div className="thr-list">{list.map((p, i) => <label key={p.id || i} className={"thr-i" + (sel.has(i) ? "" : " off") + (i === fi ? " focal" : "")}><input type="checkbox" checked={sel.has(i)} onChange={() => tog(i)} /><span className="thr-n">{i + 1}</span><span className="thr-t">{p.text || "(사진만)"}{p.media.length ? <span className="thr-m"> 🖼×{p.media.length}</span> : null}</span></label>)}</div>
+          <div className="intake-k" style={{ marginTop: 6 }}>⋯ → 🔗 SNS 설정에서 "타래: 묻기 / 전부 / 글 하나만"을 바꿀 수 있어요</div>
+        </div>
+        <div className="pefoot"><button className="gbtn" onClick={onCancel}>취소</button><button className="gbtn primary" disabled={!picked.length} onClick={() => onOk(picked)}>{picked.length}개 스크랩</button></div>
+      </div>
+    </div>
+  );
+}
 function ScrapMenu({ data, onAct, onCancel }) {
   const [t, setT] = useState(data.title); const [tg, setTg] = useState(data.tags || ""); const [nt, setNt] = useState(data.note || "");
   return (
@@ -7970,7 +8020,9 @@ const CSS = `
 * { box-sizing: border-box; }
 .memoroot { --accent:#C4785A; font-family:'Iowan Old Style','Apple SD Gothic Neo','Noto Serif KR',Georgia,serif; }
 .memoroot.mode-light { --paper:#F6F3EC; --bar:#FBF9F3; --bar2:#F1ECE0; --ink:#2A2724; --muted:#8A8172; --line:#DDD6C7; --chip-bg:#EFE7D6; --field:#ffffff; }
-.memoroot.mode-light.tone-ink { --paper:#F5F5F2; --bar:#FAFAF8; --bar2:#EAEBEF; --ink:#1F2430; --muted:#666B7A; --line:#D9DBE2; --chip-bg:#E4E6ED; --field:#ffffff; --accent:#3A4FA0; }
+.memoroot.mode-light.tone-ink { --paper:#FDFDFB; --bar:#F2F4F8; --bar2:#E4E8F0; --ink:#141925; --muted:#5A6172; --line:#CDD3DE; --chip-bg:#E8ECF4; --field:#ffffff; --accent:#2D49B0; }
+.tone-ink .editor{ color:#1A2030; }
+.tone-ink .hm, .tone-ink .gbtn{ color:#1A2030; }
 .memoroot.mode-dark { --accent:#E39A6C; }
 .tonepick{ display:flex; align-items:center; gap:4px; cursor:default; flex-wrap:wrap; }
 .hm-sub, .hm-mini, .tonepick{ grid-column:1 / -1; }
@@ -8495,6 +8547,13 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .sv-card > .sv-hw{ border-bottom:1px solid var(--line); } .sv-card .sv-h{ border-bottom:none; }
 .sv-ck{ margin:0 0 0 10px; width:16px; height:16px; flex:0 0 auto; accent-color:var(--accent); }
 .sv-card.picked, .sv-row.picked{ box-shadow:inset 3px 0 0 var(--accent); }
+.thr-list{ display:flex; flex-direction:column; gap:2px; max-height:52vh; overflow-y:auto; border-top:1px solid var(--line); }
+.thr-i{ display:flex; gap:8px; align-items:flex-start; padding:7px 4px; border-bottom:1px solid var(--line); font-size:13px; cursor:pointer; }
+.thr-i.off{ opacity:0.45; }
+.thr-i.focal{ background:color-mix(in srgb, var(--accent) 8%, transparent); }
+.thr-n{ color:var(--muted); font-size:11px; min-width:1.4em; text-align:right; padding-top:2px; }
+.thr-t{ white-space:pre-wrap; word-break:break-word; line-height:1.5; max-height:8em; overflow:hidden; }
+.thr-m{ color:var(--muted); font-size:11px; }
 .calsoon{ display:flex; gap:4px; flex-wrap:wrap; align-items:center; padding:2px 2px 6px; font-size:12px; }
 .calsoon-h{ color:var(--muted); margin-right:2px; }
 .calsoon-i{ border:1px solid var(--line); background:transparent; border-radius:10px; padding:1px 8px; font-size:11.5px; cursor:pointer; color:var(--ink); font-family:inherit; }
