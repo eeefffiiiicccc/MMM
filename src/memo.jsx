@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.45.0"; // 업데이트마다 올림
+const VERSION = "0.45.1"; // 업데이트마다 올림
 const BUILD = "2026-12-25"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -1006,6 +1006,7 @@ export default function MemoApp() {
     if (big) { clearTimeout(heavyT.current); heavyT.current = setTimeout(() => { ensureFoldHandles(); scan(); saveHTML(); recomputeBmMarkers(); }, 350); } else { ensureFoldHandles(); scan(); saveHTML(); recomputeBmMarkers(); } };
   const heavyT = useRef(0);
   // 빠른 캡처: 문서 맨 위에 한 줄 쏟기 (나중에 분류)
+  const [sideTagQ, setSideTagQ] = useState(""); const [sideTagAll, setSideTagAll] = useState(false);
   const [digestTags, setDigestTags] = useState(null); const [digestKey, setDigestKey] = useState(0);
   const openTagExport = (tags) => { setDigestTags(tags); setDigestKey((k) => k + 1); setDigestTab("tagx"); setShowDigest(true); };
   const [viewMode, setViewMode0] = useState(() => { try { return localStorage.getItem("mmm:viewMode") || "flow"; } catch { return "flow"; } });
@@ -5532,8 +5533,9 @@ export default function MemoApp() {
             {(panel === "all" || panel === "tag") && tagList.length > 0 && (
               <div style={ST.blk}>
                 <div style={{ ...ST.blkH, display: "flex", alignItems: "center", gap: 4 }}><span style={{ marginRight: "auto" }}>태그 · 펼쳐서 위치 보기</span><button className="chipbtn" style={{ fontSize: 10.5, padding: "1px 6px" }} onClick={() => setShowMerge(true)} title="태그 여러 개를 하나로">🔀 합치기</button></div>
+                {tagList.length > 15 && <div className="cpick-row" style={{ margin: "0 0 6px" }}><input className="pein cpick-q" value={sideTagQ} onChange={(e) => setSideTagQ(e.target.value)} placeholder="태그 찾기" aria-label="태그 찾기" /><span className="cpick-k">{tagList.length}개</span></div>}
                 <div className="taglist">
-                  {tagList.map(([label, count]) => {
+                  {(() => { const q = sideTagQ.trim().toLowerCase().replace(/^#/, ""); const L = q ? tagList.filter(([l]) => l.toLowerCase().includes(q)) : sideTagAll ? tagList : tagList.slice(0, 15); return L; })().map(([label, count]) => {
                     const [bg, fg] = colorOf(label);
                     const key = "tag:" + label;
                     const open = expanded[key];
@@ -5568,6 +5570,7 @@ export default function MemoApp() {
                     );
                   })}
                 </div>
+                {!sideTagQ.trim() && tagList.length > 15 && <button className="chipbtn" style={{ marginTop: 6 }} onClick={() => setSideTagAll(!sideTagAll)}>{sideTagAll ? "줄이기 ▴" : `태그 전체 ${tagList.length}개 보기 ▾`}</button>}
               </div>
             )}
 
@@ -5867,7 +5870,7 @@ export default function MemoApp() {
 
       {moodEditor && <MoodEditor init={moodEditor} tags={tagList.map(([t]) => t)} people={people} onInsert={insertMood} onCancel={() => setMoodEditor(null)} />}
       {showCal && <Calendar onToggleCk={(id) => { const el = id && ed.current?.querySelector(`[data-anchor="check"][data-id="${id}"]`); if (el) toggleCheck(el); }} month={calMonth} setMonth={setCalMonth} moodsByDay={moodsByDay} tsList={index.filter((a) => a.type === "ts" && a.role !== "close")} moodMeta={moodMeta} blockList={index.filter((a) => a.type === "block")} periodList={index.filter((a) => a.type === "period")} checkList={index.filter((a) => a.type === "check")} schedList={showCal ? collectSchedsAll() : []} onJumpNode={(it) => { setShowCal(false); setTimeout(() => jumpSched(it), 30); }} ed={ed} onJump={(id) => { jump(id); setShowCal(false); }} onClose={() => setShowCal(false)} />}
-      {showDigest && <DigestModal key={digestKey} initialTags={digestTags} index={index} ed={ed} moodMeta={moodMeta} bookmarkMeta={bookmarkMeta} hlMeta={hlMeta} blockMeta={blockMeta} hlNames={hlNames} onRenameHl={(slot, name) => setHlNames((o) => { const n = { ...o }; if (name) n[slot] = name; else delete n[slot]; return n; })} initialTab={digestTab} initialRange={digestRange} onMigrate={migrateChecks} onJump={(id) => { setShowDigest(false); jump(id); }} onHlTidy={(mode) => setHlTidy({ mode, text: exportHlTidy() })} onRecolorHl={(id, slot) => { ed.current?.querySelectorAll(`[data-hl][data-id="${id}"]`).forEach((x) => x.setAttribute("data-hl", slot)); onInput(); flash("색 바꿈"); }} onEditHl={(id) => openHlEditor(id)} onJumpHl={jumpHighlight} onOpenLink={(u) => window.open(u, "_blank", "noopener")} onClose={() => setShowDigest(false)} />}
+      {showDigest && <DigestModal onJumpNode={(n) => { setShowDigest(false); setTimeout(() => { if (n?.isConnected) jumpNode(n); }, 80); }} key={digestKey} initialTags={digestTags} index={index} ed={ed} moodMeta={moodMeta} bookmarkMeta={bookmarkMeta} hlMeta={hlMeta} blockMeta={blockMeta} hlNames={hlNames} onRenameHl={(slot, name) => setHlNames((o) => { const n = { ...o }; if (name) n[slot] = name; else delete n[slot]; return n; })} initialTab={digestTab} initialRange={digestRange} onMigrate={migrateChecks} onJump={(id) => { setShowDigest(false); jump(id); }} onHlTidy={(mode) => setHlTidy({ mode, text: exportHlTidy() })} onRecolorHl={(id, slot) => { ed.current?.querySelectorAll(`[data-hl][data-id="${id}"]`).forEach((x) => x.setAttribute("data-hl", slot)); onInput(); flash("색 바꿈"); }} onEditHl={(id) => openHlEditor(id)} onJumpHl={jumpHighlight} onOpenLink={(u) => window.open(u, "_blank", "noopener")} onClose={() => setShowDigest(false)} />}
       {hlEditor && <HlEditor data={hlEditor} hlNames={hlNames} onSave={saveHl} onCancel={() => setHlEditor(null)} onReselect={(d) => { saveHl({ ...d, slot: undefined }); const el = ed.current?.querySelector(`[data-hl][data-id="${d.id}"]`); setReselectHl({ id: d.id, slot: el?.getAttribute("data-hl") || "h1", text: (el?.textContent || "").slice(0, 20) }); setHlEditor(null); flash("새 범위를 드래그하고 확인을 누르세요"); }} />}
       {personEditor && <PersonEditor person={personEditor} tabs={tabs.list} onSave={savePerson} onCancel={() => setPersonEditor(null)} />}
       {printMode && <div className="print-exit"><span>인쇄 모드 · 다 됐으면</span><button className="gbtn" onClick={() => { try { window.print(); } catch {} }}>🖨 다시</button><button className="gbtn primary" onClick={endPrint}>✕ 인쇄 끝내기</button></div>}
@@ -6467,6 +6470,25 @@ function SchedPick({ data, onOk, onCancel }) {
   );
 }
 
+// 태그·사람이 많아도 화면을 안 덮는 고르기: 고른 것 → 찾기 → 자주 쓰는 몇 개 → 전체(높이 제한 스크롤) / 접기
+function ChipPicker({ items, selected = [], onToggle, onClear, label = "필터", top = 6, single = false, allLabel }) {
+  const [q, setQ] = useState(""); const [more, setMore] = useState(false); const [open, setOpen] = useState(true);
+  const sel = new Set(selected); const ql = q.trim().toLowerCase().replace(/^[#@]/, "");
+  const rest = items.filter((it) => !sel.has(it.key) && (!ql || it.text.toLowerCase().replace(/^[#@]/, "").includes(ql)));
+  const shown = more || ql ? rest : rest.slice(0, top);
+  const chip = (it, on) => <button key={it.key} className={"chipbtn" + (on ? " on" : "")} aria-pressed={on} onClick={() => onToggle(it.key)}>{it.text}{it.count != null && <small> {it.count}</small>}{on && !single ? " ✕" : ""}</button>;
+  return <div className="cpick">
+    <div className="cpick-h"><button className="cpick-t" onClick={() => setOpen(!open)} aria-expanded={open}>{label} {open ? "▾" : "▸"}</button>
+      {allLabel && <button className={"chipbtn" + (!selected.length ? " on" : "")} onClick={() => onClear?.()}>{allLabel}</button>}
+      {items.filter((it) => sel.has(it.key)).map((it) => chip(it, true))}
+      {!allLabel && selected.length > 0 && <button className="chipbtn" onClick={() => onClear?.()}>해제</button>}
+      {!open && rest.length > 0 && <span className="cpick-k">{items.length}개 중 고르기</span>}
+    </div>
+    {open && <>
+      <div className="cpick-row"><input className="pein cpick-q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="찾기" aria-label={label + " 찾기"} />{shown.map((it) => chip(it, false))}{!ql && rest.length > top && <button className="chipbtn" onClick={() => setMore(!more)}>{more ? "줄이기 ▴" : `전체 ${rest.length}개 ▾`}</button>}{ql && !rest.length && <span className="cpick-k">없어요</span>}</div>
+    </>}
+  </div>;
+}
 function ThreadPick({ data, onOk, onCancel }) {
   const list = data.tw.thread || []; const fi = Math.max(0, list.findIndex((p) => p.id === data.tw.focalId));
   const [sel, setSel] = useState(() => new Set(list.map((_, i) => i)));
@@ -7147,7 +7169,7 @@ function MoodEditor({ init, tags = [], people = [], onInsert, onCancel }) {
 
 // ── 캘린더 ───────────────────────────────────────────────
 // ── 갈무리 허브 (기간별 · 색별) ──────────────────────────
-function DigestModal({ initialTags, index, ed, moodMeta, bookmarkMeta, hlMeta, blockMeta, hlNames = {}, onRenameHl, onRecolorHl, onEditHl, onHlTidy, initialTab, initialRange, onMigrate, onJump, onJumpHl, onOpenLink, onClose }) {
+function DigestModal({ onJumpNode, initialTags, index, ed, moodMeta, bookmarkMeta, hlMeta, blockMeta, hlNames = {}, onRenameHl, onRecolorHl, onEditHl, onHlTidy, initialTab, initialRange, onMigrate, onJump, onJumpHl, onOpenLink, onClose }) {
   const [tab, setTab] = useState(initialTab || "period");
   const [range, setRange] = useState(initialRange || "7"); // today | 7 | 30 | all | month | custom
   const [fTags, setFTags] = useState([]); // 선택된 필터 ["tag:라벨","person:라벨"]
@@ -7163,7 +7185,7 @@ function DigestModal({ initialTags, index, ed, moodMeta, bookmarkMeta, hlMeta, b
   const [ckShow, setCkShow0] = useState(() => { try { return JSON.parse(localStorage.getItem("mmm:ckShow")) || { open: true, done: true, moved: false }; } catch { return { open: true, done: true, moved: false }; } });
   const setCkShow = (k) => { const n = { ...ckShow, [k]: !ckShow[k] }; setCkShow0(n); try { localStorage.setItem("mmm:ckShow", JSON.stringify(n)); } catch {} };
   // 태그 내보내기
-  const [tgCopied, setTgCopied] = useState(false); const [tgMore, setTgMore] = useState(false); const [tgSel, setTgSel] = useState(() => initialTags || []); const [tgAll, setTgAll] = useState(false); const [tgScope, setTgScope] = useState("line"); const [tgOff, setTgOff] = useState(() => new Set()); const [tgQ, setTgQ] = useState("");
+  const [tgCopied, setTgCopied] = useState(""); const [tgOpen, setTgOpen] = useState(() => new Set()); const [tgShut, setTgShut] = useState(() => new Set()); const [tgMore, setTgMore] = useState(false); const [tgSel, setTgSel] = useState(() => initialTags || []); const [tgAll, setTgAll] = useState(false); const [tgScope, setTgScope] = useState("line"); const [tgOff, setTgOff] = useState(() => new Set()); const [tgQ, setTgQ] = useState("");
   const [ckBasis, setCkBasis] = useState("created"); // created|done|due
   const [ckRange, setCkRange] = useState("all");
   const [lkDom, setLkDom] = useState(""); const [lkQ, setLkQ] = useState("");
@@ -7207,6 +7229,7 @@ function DigestModal({ initialTags, index, ed, moodMeta, bookmarkMeta, hlMeta, b
   })();
   const passFilter = (a) => { if (fTags.length === 0) return true; const s = lineMap[a.id]; if (!s) return false; return fTags.some((k) => s.has(k)); };
   const allTags = [...new Set(index.filter((a) => a.type === "tag").map((a) => a.label))];
+  const tagCnt = {}; index.forEach((a) => { if (a.type === "tag" || a.type === "person") { const k = (a.type === "tag" ? "tag:" : "person:") + a.label; tagCnt[k] = (tagCnt[k] || 0) + 1; } });
   const allPeople = [...new Set(index.filter((a) => a.type === "person").map((a) => a.label))];
   const toggleF = (k) => setFTags((f) => f.includes(k) ? f.filter((x) => x !== k) : [...f, k]);
   const blockDay = (a) => { const el = ed?.current?.querySelector(`[data-id="${a.id}"]`); const c = el?.getAttribute("data-created") || ""; const m = c.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[1] + m[2] + m[3] : ""; };
@@ -7342,12 +7365,7 @@ function DigestModal({ initialTags, index, ed, moodMeta, bookmarkMeta, hlMeta, b
           <button className="gbtn" onClick={onClose}>닫기</button>
         </div>
         {(allTags.length > 0 || allPeople.length > 0) && tab !== "color" && tab !== "bulk" && (
-          <div className="digest-filter">
-            <span className="digest-fl">필터</span>
-            {allTags.map((l) => <button key={"t" + l} className={"chipbtn" + (fTags.includes("tag:" + l) ? " on" : "")} onClick={() => toggleF("tag:" + l)}>#{l}</button>)}
-            {allPeople.map((l) => <button key={"p" + l} className={"chipbtn" + (fTags.includes("person:" + l) ? " on" : "")} onClick={() => toggleF("person:" + l)}>@{l}</button>)}
-            {fTags.length > 0 && <button className="chipbtn" onClick={() => setFTags([])}>✕ 해제</button>}
-          </div>
+          <div className="digest-filter"><ChipPicker label="필터" items={[...allTags.map((l) => ({ key: "tag:" + l, text: "#" + l, count: tagCnt["tag:" + l] })), ...allPeople.map((l) => ({ key: "person:" + l, text: "@" + l, count: tagCnt["person:" + l] }))].sort((a, b) => (b.count || 0) - (a.count || 0))} selected={fTags} onToggle={toggleF} onClear={() => setFTags([])} /></div>
         )}
 
         {tab === "period" && (
@@ -7474,26 +7492,37 @@ function DigestModal({ initialTags, index, ed, moodMeta, bookmarkMeta, hlMeta, b
           const root = ed?.current; if (!root) return null;
           const L = collectLines(root).filter((l) => l.text.trim());
           const cnt = {}; L.forEach((l) => new Set([...(l.tags || []), ...(l.ltags || []), ...(l.people || []).map((p) => "@" + p)]).forEach((t) => { cnt[t] = (cnt[t] || 0) + 1; }));
-          const allTags = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([t]) => t).filter((t) => !tgQ.trim() || t.toLowerCase().includes(tgQ.trim().toLowerCase()));
+          const keysAll = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]);
           const hasT = (l, t) => (t[0] === "@" ? (l.people || []).includes(t.slice(1)) : (l.tags || []).includes(t) || (l.ltags || []).includes(t));
-          const shown = tgSel.length && !tgMore ? allTags.filter((t) => tgSel.includes(t)) : tgMore ? allTags : allTags.slice(0, 14);
-          const hit = tgSel.length ? L.filter((l) => (tgAll ? tgSel.every((t) => hasT(l, t)) : tgSel.some((t) => hasT(l, t)))) : [];
-          const secOf = (n) => { if (!n) return null; let top = n.nodeType === 3 ? n : n; while (top.parentNode && top.parentNode !== root) top = top.parentNode; let a = top; while (a.previousSibling && !(a.previousSibling.nodeType === 1 && (a.previousSibling.classList?.contains("hr-divider") || a.previousSibling.classList?.contains("daybreak")))) a = a.previousSibling; const head = a.previousSibling || null; const box = document.createElement("div"); for (let x = a; x && !(x.nodeType === 1 && x !== a && (x.classList?.contains("hr-divider") || x.classList?.contains("daybreak"))); x = x.nextSibling) box.appendChild(x.cloneNode(true)); return { head, box }; };
-          let items;
-          if (tgScope === "line") items = hit.map((l, i) => ({ k: "l" + i, title: l.date || "", text: l.text.trim().replace(/^[•◦▪▫‣▍]\s*/, ""), node: l.node }));
-          else { const seen = new Map(); hit.forEach((l) => { const s0 = secOf(l.node); if (!s0) return; const key = s0.head || "top"; if (seen.has(key)) return; const nm = s0.head?.getAttribute?.("data-name") || ""; const tm = s0.head?.getAttribute?.("data-time") || s0.head?.getAttribute?.("data-date") || l.date || ""; seen.set(key, { k: "s" + seen.size, title: [nm, tm.slice(0, 16)].filter(Boolean).join(" · "), text: cleanExportText(s0.box, hlMeta || {}, false, { chips: true }).replace(/\n{3,}/g, "\n\n").trim(), node: l.node }); }); items = [...seen.values()]; }
-          const chosen = items.filter((it) => !tgOff.has(it.k));
-          const out = () => { const head = `# ${tgSel.map((t) => (t[0] === "@" ? t : "#" + t)).join(tgAll ? " + " : " / ")} (${chosen.length})`; return fmtText([head, "", ...chosen.map((it) => tgScope === "line" ? `- ${it.text}${it.title ? `  (${it.title})` : ""}` : `## ${it.title || "구획"}\n${it.text}\n`)].join("\n").trim() + "\n"); };
-          const copy = (t) => { let ok = false; try { const ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select(); ok = document.execCommand("copy"); ta.remove(); } catch {} if (!ok) navigator.clipboard?.writeText(t); setTgCopied(true); setTimeout(() => setTgCopied(false), 1400); };
-          const file = () => saveFile(`태그_${tgSel.join("_").replace(/@/g, "") || "모음"}_${new Date().toISOString().slice(0, 10)}.${expFmt === "txt" ? "txt" : "md"}`, out());
+          const secOf = (n) => { if (!n) return null; let top = n; while (top.parentNode && top.parentNode !== root) top = top.parentNode; let a = top; while (a.previousSibling && !(a.previousSibling.nodeType === 1 && (a.previousSibling.classList?.contains("hr-divider") || a.previousSibling.classList?.contains("daybreak")))) a = a.previousSibling; const head = a.previousSibling || null; const box = document.createElement("div"); for (let x = a; x && !(x.nodeType === 1 && x !== a && (x.classList?.contains("hr-divider") || x.classList?.contains("daybreak"))); x = x.nextSibling) box.appendChild(x.cloneNode(true)); return { head, box }; };
+          const groupOf = (t) => { const hit = L.filter((l) => hasT(l, t)); if (tgScope === "line") return hit.map((l) => ({ title: l.date || "", text: l.text.trim().replace(/^[•◦▪▫‣▍]\s*/, ""), node: l.node })); const seen = new Map(); hit.forEach((l) => { const s0 = secOf(l.node); if (!s0) return; const key = s0.head || "top"; if (seen.has(key)) return; const nm = s0.head?.getAttribute?.("data-name") || ""; const tm = s0.head?.getAttribute?.("data-time") || l.date || ""; seen.set(key, { title: [s0.head?.getAttribute?.("data-no") ? "№" + s0.head.getAttribute("data-no") : "", nm, tm.slice(0, 16)].filter(Boolean).join(" · "), text: cleanExportText(s0.box, hlMeta || {}, false, { chips: true }).replace(/\n{3,}/g, "\n\n").trim(), node: l.node }); }); return [...seen.values()]; };
+          const keys = tgSel.length ? keysAll.filter((t) => tgSel.includes(t)) : keysAll;
+          const groups = keys.map((t) => ({ t, items: groupOf(t) })).filter((g) => g.items.length);
+          const tName = (t) => (t[0] === "@" ? t : "#" + t);
+          const gText = (g) => tgScope === "line" ? [`## ${tName(g.t)} (${g.items.length})`, ...g.items.map((it) => `- ${it.text}${it.title ? `  (${it.title})` : ""}`)].join("\n") : [`## ${tName(g.t)} (${g.items.length})`, ...g.items.map((it) => `### ${it.title || "구획"}\n${it.text}\n`)].join("\n");
+          const allText = () => groups.map(gText).join("\n\n") + "\n";
+          const copy = (t, k) => { const v = fmtText(t); let ok = false; try { const ta = document.createElement("textarea"); ta.value = v; document.body.appendChild(ta); ta.select(); ok = document.execCommand("copy"); ta.remove(); } catch {} if (!ok) navigator.clipboard?.writeText(v); setTgCopied(k); setTimeout(() => setTgCopied(""), 1400); };
+          const ext = expFmt === "txt" ? "txt" : "md";
+          const isOpen = (t) => tgOpen.has(t) || (groups.length <= 3 && !tgShut.has(t));
+          const toggleG = (t) => { if (isOpen(t)) { const a = new Set(tgOpen); a.delete(t); setTgOpen(a); const b = new Set(tgShut); b.add(t); setTgShut(b); } else { const a = new Set(tgOpen); a.add(t); setTgOpen(a); const b = new Set(tgShut); b.delete(t); setTgShut(b); } };
           return <div className="digest-body">
-            <div className="ckgroup-row"><span className="digest-fl">태그</span><input className="pein" style={{ maxWidth: 140, padding: "3px 8px" }} value={tgQ} onChange={(e) => setTgQ(e.target.value)} placeholder="태그 찾기" />{tgSel.length > 1 && <button className="chipbtn on" onClick={() => setTgAll(!tgAll)}>{tgAll ? "모두 붙은 것" : "하나라도 붙은 것"}</button>}</div>
-            <div className="tgx-tags">{shown.map((t) => <button key={t} className={"chipbtn" + (tgSel.includes(t) ? " on" : "")} aria-pressed={tgSel.includes(t)} onClick={() => { setTgOff(new Set()); setTgSel(tgSel.includes(t) ? tgSel.filter((x) => x !== t) : [...tgSel, t]); }}>{t[0] === "@" ? t : "#" + t} <small>{cnt[t]}</small></button>)}{allTags.length > shown.length || tgMore ? <button className="chipbtn" onClick={() => setTgMore(!tgMore)}>{tgMore ? "접기 ▴" : tgSel.length ? "태그 더 고르기 ▾" : `전체 ${allTags.length}개 ▾`}</button> : null}</div>
-            <div className="ckgroup-row"><span className="digest-fl">범위</span>{[["line", "줄만"], ["sec", "구획 전체"]].map(([k, n]) => <button key={k} className={"chipbtn" + (tgScope === k ? " on" : "")} onClick={() => { setTgScope(k); setTgOff(new Set()); }}>{n}</button>)}</div>
-            {!tgSel.length ? <div style={{ color: "var(--muted)", fontSize: 13, padding: "10px 2px" }}>위에서 태그를 고르면 붙은 줄(또는 구획)이 모여요.</div> : <>
-              <div className="digest-sum" style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}><span>{items.length}개 중 {chosen.length}개 고름</span><button className="gbtn" onClick={() => setTgOff(new Set())}>전부 고르기</button><button className="gbtn" onClick={() => setTgOff(new Set(items.map((i) => i.k)))}>전부 빼기</button><span style={{ flex: 1 }} /><button className="gbtn primary" onClick={() => copy(out())}>{tgCopied ? "복사됨" : "⧉ 고른 것 복사"}</button><button className="gbtn" onClick={file}>⤓ .{expFmt === "txt" ? "txt" : "md"}</button><FmtPick /></div>
-              <div className="tgx-list">{items.map((it) => <label key={it.k} className={"tgx-i" + (tgOff.has(it.k) ? " off" : "")}><input type="checkbox" checked={!tgOff.has(it.k)} onChange={() => { const n = new Set(tgOff); n.has(it.k) ? n.delete(it.k) : n.add(it.k); setTgOff(n); }} /><span className="tgx-b">{it.title && <span className="digest-c">{it.title}</span>}<span className="tgx-t">{it.text}</span></span></label>)}</div>
-            </>}
+            <div className="tgx-pick"><ChipPicker label="태그·사람" items={keysAll.map((t) => ({ key: t, text: tName(t), count: cnt[t] }))} selected={tgSel} onToggle={(k) => setTgSel(tgSel.includes(k) ? tgSel.filter((x) => x !== k) : [...tgSel, k])} onClear={() => setTgSel([])} top={8} /></div>
+            <div className="digest-sum" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span>{[["line", "줄만"], ["sec", "구획 전문"]].map(([k, n]) => <button key={k} className={"chipbtn" + (tgScope === k ? " on" : "")} onClick={() => setTgScope(k)}>{n}</button>)} <span style={{ marginLeft: 6 }}>{groups.length}개 태그 · {groups.reduce((a, g) => a + g.items.length, 0)}곳</span></span>
+              <div className="export-bar"><button className="gbtn" onClick={() => copy(allText(), "all")}>{tgCopied === "all" ? "복사됨 ✓" : "⧉ 복사"}</button><button className="gbtn" onClick={() => setPreview({ text: fmtText(allText()) })} title="보면서 빼고·덧붙이고 복사">👁 골라 복사</button><button className="gbtn" onClick={() => saveFile(`태그_${tgSel.length ? tgSel.join("_").replace(/@/g, "") : "전체"}_${new Date().toISOString().slice(0, 10)}.${ext}`, fmtText(allText()))}>⤓ .{ext}</button><FmtPick /></div>
+            </div>
+            {groups.length > 3 && <div style={{ display: "flex", gap: 6, margin: "4px 0" }}><button className="gbtn" onClick={() => { setTgOpen(new Set(groups.map((g) => g.t))); setTgShut(new Set()); }}>모두 펴기</button><button className="gbtn" onClick={() => { setTgOpen(new Set()); setTgShut(new Set(groups.map((g) => g.t))); }}>모두 접기</button></div>}
+            {groups.length === 0 && <div style={ST.empty}>태그가 달린 줄이 없어요.</div>}
+            {groups.map((g) => (
+              <div key={g.t} className="digest-sec">
+                <div className="digest-h"><button className="tgx-gh" onClick={() => toggleG(g.t)} aria-expanded={isOpen(g.t)}>{isOpen(g.t) ? "▾" : "▸"} {tName(g.t)} · {g.items.length}곳</button>
+                  <button className="gbtn" style={{ fontSize: 11, marginLeft: 6, padding: "0 6px" }} onClick={() => copy(gText(g), g.t)}>{tgCopied === g.t ? "복사됨 ✓" : "⧉ 이 태그만"}</button>
+                  <button className="gbtn" style={{ fontSize: 11, marginLeft: 4, padding: "0 6px" }} onClick={() => setPreview({ text: fmtText(gText(g)) })}>👁 골라</button></div>
+                {isOpen(g.t) && g.items.map((it, i) => (
+                  <div key={i} className="digest-irow"><button className="digest-i" onClick={() => it.node && onJumpNode?.(it.node)} title="그 자리로">{it.title && <span className="digest-c" style={{ display: "block" }}>{it.title}</span>}<span className="tgx-t">{it.text}</span></button></div>
+                ))}
+              </div>
+            ))}
           </div>;
         })()}
         {tab === "bulk" && (
@@ -7757,7 +7786,7 @@ function CardDeck({ ed, hlMeta, hlNames, onReview, onJump, onClose }) {
       <div className="peditor" style={{ maxWidth: 460, width: "min(460px,95vw)" }} onClick={(e) => e.stopPropagation()}>
         <div className="pehead"><b>🃏 단어장</b><span style={{ fontSize: 11, color: "var(--muted)" }}>형광 = 앞면 · 메모 = 뒷면</span></div>
         {!deck && <div className="pebody">
-          {tagSet.length > 0 && <><div className="pefl">태그</div><div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}><button className={"chipbtn" + (!ft ? " on" : "")} onClick={() => setFt("")}>전체</button>{tagSet.map((t) => <button key={t} className={"chipbtn" + (ft === t ? " on" : "")} onClick={() => setFt(t)}>#{t}</button>)}</div></>}
+          {tagSet.length > 0 && <ChipPicker label="태그" single allLabel="전체" items={tagSet.map((t) => ({ key: t, text: "#" + t }))} selected={ft ? [ft] : []} onToggle={(k) => setFt(ft === k ? "" : k)} onClear={() => setFt("")} top={8} />}
           <div className="pefl">색</div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}><button className={"chipbtn" + (!fs ? " on" : "")} onClick={() => setFs("")}>전체</button>{slots.map((sl) => <button key={sl} className={"chipbtn" + (fs === sl ? " on" : "")} onClick={() => setFs(sl)}><span className="digest-sw" style={{ background: HLC[sl] }} />{hlNames?.[sl] || HL_NAME[sl]}</button>)}</div>
           <div className="pefl">방식</div>
@@ -8547,6 +8576,17 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .sv-card > .sv-hw{ border-bottom:1px solid var(--line); } .sv-card .sv-h{ border-bottom:none; }
 .sv-ck{ margin:0 0 0 10px; width:16px; height:16px; flex:0 0 auto; accent-color:var(--accent); }
 .sv-card.picked, .sv-row.picked{ box-shadow:inset 3px 0 0 var(--accent); }
+.digest .exphead{ flex-wrap:nowrap; gap:6px; }
+.digest .exphead > span:first-child{ overflow-x:auto; flex:1; min-width:0; scrollbar-width:none; }
+.digest .vtab{ white-space:nowrap; flex:0 0 auto; }
+.tgx-gh{ border:none; background:none; font:inherit; font-weight:600; color:var(--ink); cursor:pointer; padding:0; text-align:left; }
+.tgx-pick{ margin-bottom:6px; }
+.cpick{ display:flex; flex-direction:column; gap:4px; width:100%; }
+.cpick-h, .cpick-row{ display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
+.cpick-row{ max-height:28vh; overflow-y:auto; }
+.cpick-t{ border:none; background:none; font:600 12px inherit; color:var(--muted); cursor:pointer; padding:2px 4px; font-family:inherit; }
+.cpick-q{ width:7.5em; padding:2px 8px; font-size:12.5px; }
+.cpick-k{ font-size:11.5px; color:var(--muted); }
 .thr-list{ display:flex; flex-direction:column; gap:2px; max-height:52vh; overflow-y:auto; border-top:1px solid var(--line); }
 .thr-i{ display:flex; gap:8px; align-items:flex-start; padding:7px 4px; border-bottom:1px solid var(--line); font-size:13px; cursor:pointer; }
 .thr-i.off{ opacity:0.45; }
