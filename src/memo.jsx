@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.44.1"; // 업데이트마다 올림
+const VERSION = "0.44.2"; // 업데이트마다 올림
 const BUILD = "2026-12-25"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -4448,10 +4448,15 @@ export default function MemoApp() {
   };
   const buildTweetScrap = (tw) => {
     const box = document.createElement("div"); box.className = "scrap";
-    const lines = [...(tw.linkOnly ? [""] : tw.text.split("\n")), ...(tw.media.length ? ["", ...tw.media.map((u) => "🖼 " + u)] : []), `출처: ${tw.handle ? (tw.icon === "𝕏" || tw.icon === "🧵" ? "@" : "") + tw.handle : (tw.site || "")}${tw.name ? " (" + tw.name + ")" : ""} ${tw.url}`.replace("출처:  ", "출처: ")];
+    const lines = [...(tw.linkOnly ? [""] : tw.text.split("\n")), ...(tw.media.length ? ["", ...tw.media.map((u) => "🖼 " + u)] : [])];
     lines.forEach((ln, i) => { if (i) box.appendChild(document.createElement("br")); if (ln) box.appendChild(document.createTextNode(ln)); });
+    if (lines.length) box.appendChild(document.createElement("br"));
+    const who = tw.handle ? (tw.icon === "𝕏" || tw.icon === "🧵" ? "@" : "") + tw.handle : (tw.site || "");
+    box.appendChild(document.createTextNode("출처: "));
+    const lk = buildChip("link", who || defaultLinkLabel(tw.url), { "data-url": tw.url }); renderLinkChip(lk); box.appendChild(lk);
+    const tail = `${tw.name ? " (" + tw.name + ")" : ""}${tw.date ? " · 작성 " + tw.date : ""}`; if (tail) box.appendChild(document.createTextNode(tail));
     const first = (tw.text.split("\n").find((l) => l.trim()) || "").replace(/https?:\/\/\S+/g, "").trim();
-    const ttl = (tw.title || first || (tw.linkOnly ? tw.site || "" : "")); box.setAttribute("data-title", `${tw.icon || "𝕏"} ${tw.handle || tw.site || ""}${ttl ? " · " + ttl.slice(0, 26) + (ttl.length > 26 ? "…" : "") : ""}`.replace(/\s+/g, " ").trim()); box.setAttribute("data-date", tw.date || nowStamp());
+    const ttl = (tw.title || first || (tw.linkOnly ? tw.site || "" : "")); box.setAttribute("data-title", `${tw.icon || "𝕏"} ${tw.handle || tw.site || ""}${ttl ? " · " + ttl.slice(0, 26) + (ttl.length > 26 ? "…" : "") : ""}`.replace(/\s+/g, " ").trim()); box.setAttribute("data-date", nowStamp());
     return box;
   };
   // 들어온 스크랩에 제목·태그 한 번만 권하기 (무시해도 됨)
@@ -7504,12 +7509,18 @@ function PickCopy({ text, ed, hlMeta, fileName, onClose }) {
 }
 
 // ── 동기화 창 ─────────────────────────────────────────
+// 카드 본문: 내용은 처음 한 번만 넣고(포커스 중엔 안 건드림) React가 다시 쓰지 않게
+function SvBody({ html, ...rest }) {
+  const ref = useRef(null);
+  useEffect(() => { const el = ref.current; if (!el) return; if (el.__html === html) return; if (document.activeElement === el) return; el.innerHTML = html; el.__html = html; }, [html]);
+  return <div ref={ref} {...rest} />;
+}
 // 보기 전용 화면: 구획을 카드 / 목록으로 (글은 그대로, 누르면 흐름 보기 그 자리로)
 function SectionView({ ed, mode, onGo, onMode, onEdited, hlMeta, foldWrap }) {
   const [open, setOpen] = useState(() => new Set());
   const LS = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
   const [asc, setAsc0] = useState(() => LS("mmm:svAsc", false)); const setAsc = (v) => { setAsc0(v); try { localStorage.setItem("mmm:svAsc", JSON.stringify(v)); } catch {} };
-  const [fOpen, setFOpen] = useState(false); const [fSel, setFSel] = useState([]); const [fAll, setFAll] = useState(false); const [fRange, setFRange] = useState("all"); const [fFrom, setFFrom] = useState(""); const [fTo, setFTo] = useState(""); const [fMore, setFMore] = useState(false);
+  const [fOpen, setFOpen] = useState(false); const [fSel, setFSel] = useState([]); const [fAll, setFAll] = useState(false); const [fRange, setFRange] = useState("all"); const [fFrom, setFFrom] = useState(""); const [fTo, setFTo] = useState(""); const [fMore, setFMore] = useState(false); const [fQ, setFQ] = useState("");
   const [pick, setPick] = useState(() => new Set()); const [fmt, setFmt0] = useState(() => LS("mmm:expFmt2", "md")); const setFmt = (v) => { setFmt0(v); try { localStorage.setItem("mmm:expFmt2", JSON.stringify(v)); } catch {} }; const [copied, setCopied] = useState(false);
   const secs = useMemo(() => {
     const root = ed?.current; if (!root) return [];
@@ -7529,7 +7540,8 @@ function SectionView({ ed, mode, onGo, onMode, onEdited, hlMeta, foldWrap }) {
       while (box.lastChild && ((box.lastChild.nodeType === 1 && box.lastChild.tagName === "BR") || (box.lastChild.nodeType === 3 && !box.lastChild.nodeValue.replace(/[\s\u200b]/g, "")))) box.lastChild.remove();
       while (box.firstChild && ((box.firstChild.nodeType === 1 && box.firstChild.tagName === "BR") || (box.firstChild.nodeType === 3 && !box.firstChild.nodeValue.replace(/[\s\u200b]/g, "")))) box.firstChild.remove();
       const b2 = box.cloneNode(true); b2.querySelectorAll('[data-anchor="tag"],[data-anchor="person"],.scrap-tags,[data-anchor="check"]').forEach((x) => x.remove()); b2.querySelectorAll("br").forEach((x) => x.replaceWith("\n")); const ttl = (b2.textContent || "").replace(/[\u200b\u2060-\u2064]/g, "").split("\n").map((x) => x.trim()).find(Boolean) || "";
-      const editable = r0.startContainer === r0.endContainer && r0.startContainer === root;
+      const lockedIn = (c) => { const el = c.nodeType === 1 ? c : c.parentElement; return !!el?.closest?.('.scrap, .sec-wrap, [contenteditable="false"], td, th') && el !== root && root.contains(el); };
+      const editable = !lockedIn(r0.startContainer) && !lockedIn(r0.endContainer);
       out.push({ i: out.length, head: isLine ? head : null, first: isLine ? head : (r0.startContainer.childNodes[r0.startOffset] || head || root.firstChild), range, editable, day, ttl, no: isLine ? head.getAttribute("data-no") || "" : "", name: isLine ? head.getAttribute("data-name") || "" : "", time: isLine ? head.getAttribute("data-time") || "" : "", style: isLine ? head.getAttribute("data-hrstyle") || "" : "", tags: [...ts], people: [...ps], when: ((isLine ? head.getAttribute("data-time") || "" : "") || day || "").slice(0, 10), text: txt, html: box.innerHTML, trimmed: true });
     }
     return out;
@@ -7555,9 +7567,11 @@ function SectionView({ ed, mode, onGo, onMode, onEdited, hlMeta, foldWrap }) {
     if (!sc.editable) { el.innerHTML = sc.html; return; }
     const r = sc.range(); r.deleteContents(); const frag = document.createDocumentFragment(); [...el.childNodes].forEach((n) => frag.appendChild(n.cloneNode(true)));
     if (r.endContainer.childNodes[r.endOffset] && !(frag.lastChild && frag.lastChild.nodeType === 1 && frag.lastChild.tagName === "BR")) frag.appendChild(document.createElement("br"));
-    r.insertNode(frag); sc.html = el.innerHTML; onEdited?.();
+    r.insertNode(frag); sc.html = el.innerHTML; el.__html = sc.html; onEdited?.();
   };
-  const bodyProps = (sc, full) => ({ className: "sv-body" + (full ? " full" : "") + (sc.editable ? " sv-edit" : ""), contentEditable: sc.editable, suppressContentEditableWarning: true, spellCheck: false, dangerouslySetInnerHTML: { __html: sc.html }, onBlur: (e) => commit(sc, e.currentTarget), onKeyDown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); document.execCommand("insertLineBreak"); } }, title: sc.editable ? "여기서 바로 고쳐도 돼요 (밖을 누르면 반영)" : "접힌 구획 안이라 흐름 보기에서 고쳐요" });
+  // 칸 자체에 커서가 걸리면(글자 사이가 아니라) 폰에서 입력이 안 먹음 → 가까운 글자 끝으로
+  const fixCaret = (el) => { setTimeout(() => { const sl = window.getSelection(); if (!sl?.rangeCount || !el?.isConnected || !sl.isCollapsed) return; const n = sl.anchorNode; if (n !== el) return; const o = sl.anchorOffset; let t = null; for (let i = Math.min(o, el.childNodes.length) - 1; i >= 0; i--) { const c = el.childNodes[i]; if (c.nodeType === 3) { t = c; break; } if (c.nodeType === 1 && c.tagName === "BR") break; } const r = document.createRange(); if (t) { r.setStart(t, t.nodeValue.length); } else { const tn = document.createTextNode("\u200b"); const ref = el.childNodes[o] || null; el.insertBefore(tn, ref); r.setStart(tn, 1); } r.collapse(true); sl.removeAllRanges(); sl.addRange(r); }, 0); };
+  const bodyProps = (sc, full) => ({ className: "sv-body" + (full ? " full" : "") + (sc.editable ? " sv-edit" : ""), contentEditable: sc.editable, suppressContentEditableWarning: true, spellCheck: false, html: sc.html, onBlur: (e) => commit(sc, e.currentTarget), onPointerUp: (e) => fixCaret(e.currentTarget), onFocus: (e) => setTimeout(() => fixCaret(e.target), 0), onKeyDown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); document.execCommand("insertLineBreak"); } }, title: sc.editable ? "여기서 바로 고쳐도 돼요 (밖을 누르면 반영)" : "접힌 구획 안이라 흐름 보기에서 고쳐요" });
   let lastDay = null;
   return (
     <div className={"secview svm-" + mode}>
@@ -7567,7 +7581,8 @@ function SectionView({ ed, mode, onGo, onMode, onEdited, hlMeta, foldWrap }) {
         <button className="gbtn" onClick={() => onMode(mode === "cards" ? "list" : "cards")}>{mode === "cards" ? "☰ 목록" : "▦ 카드"}</button><button className="gbtn primary" onClick={() => { document.activeElement?.blur?.(); onMode("flow"); }}>✕ 흐름으로</button>
         {fOpen && <div className="sv-filter">
           <div className="sv-frow"><span className="digest-fl">날짜</span>{[["all", "전체"], ["today", "오늘"], ["7", "7일"], ["30", "30일"], ["custom", "직접"]].map(([k, l]) => <button key={k} className={"chipbtn" + (fRange === k ? " on" : "")} onClick={() => setFRange(k)}>{l}</button>)}{fRange === "custom" && <><input type="date" className="pein sv-date" value={fFrom} onChange={(e) => setFFrom(e.target.value)} aria-label="시작 날짜" /><span>~</span><input type="date" className="pein sv-date" value={fTo} onChange={(e) => setFTo(e.target.value)} aria-label="끝 날짜" /></>}</div>
-          <div className="sv-frow"><span className="digest-fl">태그·사람</span>{(fMore ? keys : keys.slice(0, 16)).map((t) => <button key={t} className={"chipbtn" + (fSel.includes(t) ? " on" : "")} aria-pressed={fSel.includes(t)} onClick={() => setFSel(fSel.includes(t) ? fSel.filter((x) => x !== t) : [...fSel, t])}>{t[0] === "@" ? t : "#" + t} <small>{cnt[t]}</small></button>)}{keys.length > 16 && <button className="chipbtn" onClick={() => setFMore(!fMore)}>{fMore ? "접기 ▴" : `전체 ${keys.length}개 ▾`}</button>}</div>
+          <div className="sv-frow"><span className="digest-fl">태그·사람</span><input className="pein sv-q" value={fQ} onChange={(e) => setFQ(e.target.value)} placeholder="태그·사람 찾기" aria-label="태그·사람 찾기" />{fSel.map((t) => <button key={"s" + t} className="chipbtn on" onClick={() => setFSel(fSel.filter((x) => x !== t))} title="빼기">{t[0] === "@" ? t : "#" + t} ✕</button>)}</div>
+          <div className="sv-frow sv-keys">{(() => { const q = fQ.trim().toLowerCase().replace(/^[#@]/, ""); const pool = keys.filter((t) => !fSel.includes(t) && (!q || t.toLowerCase().replace(/^@/, "").includes(q))); return (fMore || q ? pool : pool.slice(0, 8)); })().map((t) => <button key={t} className={"chipbtn" + (fSel.includes(t) ? " on" : "")} aria-pressed={fSel.includes(t)} onClick={() => setFSel(fSel.includes(t) ? fSel.filter((x) => x !== t) : [...fSel, t])}>{t[0] === "@" ? t : "#" + t} <small>{cnt[t]}</small></button>)}{!fQ.trim() && keys.length > 8 && <button className="chipbtn" onClick={() => setFMore(!fMore)}>{fMore ? "접기 ▴" : `전체 ${keys.length}개 ▾`}</button>}</div>
           <div className="sv-frow">{fSel.length > 1 && <button className="chipbtn on" onClick={() => setFAll(!fAll)}>{fAll ? "모두 붙은 것" : "하나라도 붙은 것"}</button>}{nFilter > 0 && <button className="gbtn" onClick={() => { setFSel([]); setFRange("all"); }}>필터 해제</button>}</div>
         </div>}
         {pick.size > 0 ? <div className="sv-exp-bar"><b>{picked.length}개 고름</b><button className="gbtn primary" onClick={doCopy}>{copied ? "복사됨" : "⧉ 복사"}</button><button className="gbtn" onClick={() => saveFile(`MMM_구획_${today}.${fmt === "txt" ? "txt" : "md"}`, expText())}>⤓ .{fmt === "txt" ? "txt" : "md"}</button><span className="fmtpick">{[["md", "마크다운"], ["txt", "일반 글"]].map(([k, l]) => <button key={k} className={"chipbtn" + (fmt === k ? " on" : "")} onClick={() => setFmt(k)}>{l}</button>)}</span><button className="gbtn" onClick={() => setPick(new Set(ordered.map((x) => x.i)))}>보이는 것 전부</button><button className="gbtn" onClick={() => setPick(new Set())}>해제</button></div> : <div className="sv-exp-bar sv-hint">☐를 눌러 고르면 골라서 복사·내보내기</div>}
@@ -7576,8 +7591,8 @@ function SectionView({ ed, mode, onGo, onMode, onEdited, hlMeta, foldWrap }) {
         {ordered.length === 0 && <div style={{ color: "var(--muted)", padding: 20, fontSize: 13 }}>조건에 맞는 구획이 없어요</div>}
         {ordered.map((sc) => { const dayHead = sc.day !== lastDay ? (lastDay = sc.day, <div key={"d" + sc.i} className="sv-day">{sc.day || "날짜 전"}</div>) : null; const title = sc.name || sc.ttl || "(빈 구획)";
           return <Fragment key={sc.i}>{dayHead}{mode === "cards"
-            ? <div className={"sv-card" + (sc.style === "bold" || sc.style === "double" ? " big" : "") + (pick.has(sc.i) ? " picked" : "")}><div className="sv-hw"><input type="checkbox" className="sv-ck" checked={pick.has(sc.i)} onChange={() => togglePick(sc.i)} aria-label="내보내기에 고르기" /><button className="sv-h" onClick={() => go(sc)} title="흐름 보기 그 자리로">{sc.no && <span className="sv-no">№{sc.no}</span>}<b>{sc.name || ""}</b>{sc.time && <span className="sv-m">{sc.time.slice(5, 16)}</span>}{sc.tags.slice(0, 4).map((t) => <span key={t} className="sv-m">#{t}</span>)}<span className="sv-go">↘</span></button></div><div {...bodyProps(sc, open.has(sc.i))} />{sc.text.length > 220 && <button className="sv-more" onClick={() => toggle(sc.i)}>{open.has(sc.i) ? "접기 ▴" : "더 보기 ▾"}</button>}</div>
-            : <div className={"sv-row" + (pick.has(sc.i) ? " picked" : "")}><div className="sv-hw"><input type="checkbox" className="sv-ck" checked={pick.has(sc.i)} onChange={() => togglePick(sc.i)} aria-label="내보내기에 고르기" /><button className="sv-rh" onClick={() => toggle(sc.i)} aria-expanded={open.has(sc.i)}><span className="sv-ar">{open.has(sc.i) ? "▾" : "▸"}</span>{sc.no && <span className="sv-no">№{sc.no}</span>}<span className="sv-tt">{title}</span>{sc.tags.slice(0, 3).map((t) => <span key={t} className="sv-m">#{t}</span>)}{sc.time && <span className="sv-m">{sc.time.slice(11, 16)}</span>}</button></div>{open.has(sc.i) && <div className="sv-exp"><div {...bodyProps(sc, true)} /><button className="gbtn" onClick={() => go(sc)}>↘ 흐름 보기 그 자리로</button></div>}</div>}</Fragment>; })}
+            ? <div className={"sv-card" + (sc.style === "bold" || sc.style === "double" ? " big" : "") + (pick.has(sc.i) ? " picked" : "")}><div className="sv-hw"><input type="checkbox" className="sv-ck" checked={pick.has(sc.i)} onChange={() => togglePick(sc.i)} aria-label="내보내기에 고르기" /><button className="sv-h" onClick={() => go(sc)} title="흐름 보기 그 자리로">{sc.no && <span className="sv-no">№{sc.no}</span>}<b>{sc.name || ""}</b>{sc.time && <span className="sv-m">{sc.time.slice(5, 16)}</span>}{sc.tags.slice(0, 4).map((t) => <span key={t} className="sv-m">#{t}</span>)}<span className="sv-go">↘</span></button></div><SvBody {...bodyProps(sc, open.has(sc.i))} />{!sc.editable && <div className="sv-lock">🔒 접힌 구획 안이라 ↘ 흐름 보기에서 고쳐요</div>}{sc.text.length > 220 && <button className="sv-more" onClick={() => toggle(sc.i)}>{open.has(sc.i) ? "접기 ▴" : "더 보기 ▾"}</button>}</div>
+            : <div className={"sv-row" + (pick.has(sc.i) ? " picked" : "")}><div className="sv-hw"><input type="checkbox" className="sv-ck" checked={pick.has(sc.i)} onChange={() => togglePick(sc.i)} aria-label="내보내기에 고르기" /><button className="sv-rh" onClick={() => toggle(sc.i)} aria-expanded={open.has(sc.i)}><span className="sv-ar">{open.has(sc.i) ? "▾" : "▸"}</span>{sc.no && <span className="sv-no">№{sc.no}</span>}<span className="sv-tt">{title}</span>{sc.tags.slice(0, 3).map((t) => <span key={t} className="sv-m">#{t}</span>)}{sc.time && <span className="sv-m">{sc.time.slice(11, 16)}</span>}</button></div>{open.has(sc.i) && <div className="sv-exp"><SvBody {...bodyProps(sc, true)} /><button className="gbtn" onClick={() => go(sc)}>↘ 흐름 보기 그 자리로</button></div>}</div>}</Fragment>; })}
       </div>
     </div>
   );
@@ -8471,6 +8486,10 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .sv-exp-bar{ flex-direction:row; flex-wrap:wrap; align-items:center; gap:6px; font-size:12.5px; }
 .sv-hint{ color:var(--muted); font-size:11.5px; }
 .sv-frow{ display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
+.sv-keys{ max-height:26vh; overflow-y:auto; }
+.sv-q{ width:9em; padding:2px 8px; font-size:12.5px; }
+.sv-bar{ max-height:60vh; overflow-y:auto; }
+.sv-lock{ font-size:11px; color:var(--muted); padding:0 12px 6px; }
 .sv-date{ width:auto; padding:2px 6px; font-size:12px; }
 .sv-hw{ display:flex; align-items:center; }
 .sv-card > .sv-hw{ border-bottom:1px solid var(--line); } .sv-card .sv-h{ border-bottom:none; }
