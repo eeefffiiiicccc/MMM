@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.48.0"; // 업데이트마다 올림
+const VERSION = "0.48.1"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -3127,7 +3127,7 @@ export default function MemoApp() {
     const moved = !done && chip.getAttribute("data-moved");
     const due = chip.getAttribute("data-due") || "";
     const kd = chip.getAttribute("data-ck") || ""; const drop = !done && chip.getAttribute("data-dropped") === "1";
-    chip.innerHTML = `<span class="ck-box${kd ? " ck-k-" + kd : ""}">${ckGlyph(kd, done, moved, drop)}</span>${due ? `<span class="ck-due">⏰${due.slice(5)}</span>` : ""}`;
+    chip.innerHTML = `<span class="ck-box${kd ? " ck-k-" + kd : ""}">${ckGlyph(kd, done, moved, drop)}</span>${due ? `<span class="ck-due">⏰${due.slice(5)}</span>` : ""}${done && (chip.getAttribute("data-checked") || "").length >= 16 ? `<span class="ck-at">${chip.getAttribute("data-checked").slice(5, 16)}</span>` : ""}`;
     if (drop) chip.setAttribute("title", `폐기 ${moved}${chip.getAttribute("data-why") ? " · " + chip.getAttribute("data-why") : ""} (누르면 되살리기)`); else if (moved) chip.setAttribute("title", "다음 날로 넘김 " + moved); else chip.removeAttribute("title");
     chip.classList.toggle("ck-drop", !!drop);
     chip.setAttribute("data-label", done ? "done" : "todo");
@@ -3269,6 +3269,7 @@ export default function MemoApp() {
   const carryDone = () => { lastCarryRef.current = nowStamp().slice(0, 10); setCarryTick((t) => t + 1); setCarryAsk(null); };
   const toggleCheck = (el) => {
     const done = el.getAttribute("data-done") === "1";
+    if (done) { const at = el.getAttribute("data-checked") || ""; if (!window.confirm(`완료를 해제할까요?${at ? `\n(완료 ${at.slice(0, 16)} 기록이 지워져요)` : ""}`)) return; }
     el.setAttribute("data-done", done ? "0" : "1");
     el.setAttribute("data-checked", done ? "" : nowStamp());
     el.removeAttribute("data-moved");
@@ -8083,7 +8084,7 @@ function Calendar({ month, setMonth, moodsByDay: moodsByDay0, tsList: tsList0, m
       if (it._kind === "sched") { L.push(`- 📅 ${it.time ? it.time + " " : ""}${it.text}${it.end ? ` (${it.date.slice(5)}~${it.end.slice(5)})` : ""}${it.done === true ? " ✓" : ""}`); return; }
       const mk = it._kind === "ts" ? "◷" : it._kind === "period" ? "⬚" : it._kind === "check" ? (it.done ? "[x]" : "[ ]") : it._kind === "mood" ? "☺" : "▤";
       const main = it._kind === "block" ? (it.title || it.label) : it._kind === "period" ? `${it.start || ""} ~ ${it.end || "진행중"}` : it._kind === "check" ? (it.note || "(체크)") : it.label;
-      const sub = it._kind === "ts" || it._kind === "period" ? (it.note || it.context) : it._kind === "check" ? (it.done && it.checked ? "완료 " + it.checked.slice(5) : "") : (it.context || it.snippet);
+      const sub = it._kind === "ts" || it._kind === "period" ? (it.note || it.context) : it._kind === "check" ? [it.created && "작성 " + it.created.slice(5, 16), it.done && it.checked && "완료 " + it.checked.slice(5, 16)].filter(Boolean).join(" · ") : (it.context || it.snippet);
       const dy = it._kind === "mood" ? (moodMeta[it.id]?.diary || "") : "";
       L.push(`- ${mk} ${main || ""}${sub ? " — " + String(sub).replace(/\s+/g, " ").trim() : ""}`);
       if (dy) L.push("    " + dy.replace(/\n/g, "\n    "));
@@ -8151,7 +8152,7 @@ function Calendar({ month, setMonth, moodsByDay: moodsByDay0, tsList: tsList0, m
                   {it._kind === "block" ? (it.title || it.label) : it._kind === "period" ? `${it.start || ""} ~ ${it.end || "진행중"}` : it._kind === "check" ? (it.note || "(체크)") : it.label}
                   {it._kind === "mood" && moodMeta[it.id]?.diary && <span style={{ color: "var(--muted)" }}> · 📖</span>}
                 </span>
-                <span className="caldetail-c">{it._kind === "ts" || it._kind === "period" ? (it.note || it.context) : it._kind === "check" ? (it.done && it.checked ? "완료 " + it.checked.slice(5) : "") : (it.context || it.snippet)}</span>
+                <span className="caldetail-c">{it._kind === "ts" || it._kind === "period" ? (it.note || it.context) : it._kind === "check" ? [it.created && "작성 " + it.created.slice(5, 16), it.done && it.checked && "완료 " + it.checked.slice(5, 16)].filter(Boolean).join(" · ") : (it.context || it.snippet)}</span>
               </button>
             ))}
           </div>
@@ -8649,6 +8650,7 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .blk-desc{ color:var(--muted); font-style:italic; font-size:.95em; }
 .blk-desc::before{ content:"› "; color:var(--accent); font-style:normal; }
 .blk-desc:empty::after{ content:"설명 한 줄…"; opacity:.5; }
+.ck-at{ font-size:10px; color:#3B8B5A; margin-left:3px; opacity:.8; font-variant-numeric:tabular-nums; }
 .ck-due{ font-size:10.5px; color:#B4493C; margin-left:2px; font-weight:700; }
 .digest-irow{ display:flex; align-items:flex-start; gap:4px; }
 .digest-irow .digest-i{ flex:1; min-width:0; }
