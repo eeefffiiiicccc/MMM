@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.46.2"; // 업데이트마다 올림
+const VERSION = "0.47.0"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -216,6 +216,10 @@ async function fetchSocial(url0) {
   return null;
 }
 // 밖에서 온 글의 맨줄 구분선(---, ***, ___, ===, - - -) → 그냥 글자 선. MMM 구획선은 앱에서 그은 것만
+// 체크 종류: "" 할 일 ☐ · "buy" 살 것 ◇ · "o" 동그라미 ○(뜻은 비워둠)
+const CK_KINDS = [["", "☐", "할 일"], ["buy", "◇", "살 것"], ["o", "○", "동그라미"]];
+const ckGlyph = (k, done, moved) => k === "buy" ? (done ? "◆" : "◇") : k === "o" ? (done ? "●" : moved ? "▷" : "○") : done ? "☑" : moved ? "▷" : "☐";
+const ckMark = { buy: "◇", o: "○" };
 const isMMMText = (t) => /⟦|◷|<!-- MMM:meta|\[!quote\]|\[[ x>]\]\{/.test(t || "");
 const plainRules = (t) => isMMMText(t) ? t : (t || "").replace(/(^|\n)[ \t]*(?:-{3,}|\*{3,}|_{3,}|={3,}|(?:- ){2,}-|(?:\* ){2,}\*)[ \t]*(?=\n|$)/g, "$1───────");
 // 표 칸 위치 지도: grid[r][c] = 그 자리를 차지한 셀 (합친 칸 포함)
@@ -374,7 +378,7 @@ function extractText(node, hlMeta, notes, opts) {
       if (!chips) return;
       if (anchor === "ts") { out += n.getAttribute("data-role") === "close" ? `⌟${label}` : `◷ ${label}`; return; }
       if (anchor === "mood") { out += label; return; }
-      if (anchor === "check") { out += n.getAttribute("data-done") === "1" ? "☑" : n.getAttribute("data-moved") ? "▷" : "☐"; return; }
+      if (anchor === "check") { out += ckGlyph(n.getAttribute("data-ck") || "", n.getAttribute("data-done") === "1", n.getAttribute("data-moved")); return; }
       if (anchor === "period") { out += `⬚ ${(n.getAttribute("data-start") || "")}~${(n.getAttribute("data-end") || "")}`; return; }
       if (anchor === "sig") { out += (n.textContent || "").trim(); return; }
       out += (n.textContent || "").trim(); return;
@@ -810,6 +814,7 @@ export default function MemoApp() {
         checked: el.getAttribute("data-checked") || "",
         done: el.getAttribute("data-done") === "1",
         moved: el.getAttribute("data-moved") || "",
+        ck: el.getAttribute("data-ck") || "",
         desc: type === "block" ? (el.querySelector(":scope > .blk-desc")?.textContent || "").replace(/\s+/g, " ").trim() : "",
         due: el.getAttribute("data-due") || "",
         start: el.getAttribute("data-start") || "",
@@ -1358,7 +1363,7 @@ export default function MemoApp() {
       let rep = null;
       if (t === "ts") rep = document.createTextNode(n.getAttribute("data-role") === "close" ? `⌟${l}` : `◷ ${l}`);
       else if (t === "mood") rep = document.createTextNode(l);
-      else if (t === "check") rep = document.createTextNode(n.getAttribute("data-done") === "1" ? "☑" : "☐");
+      else if (t === "check") rep = document.createTextNode(ckGlyph(n.getAttribute("data-ck") || "", n.getAttribute("data-done") === "1"));
       else if (t === "period") rep = document.createTextNode(`⬚ ${n.getAttribute("data-start") || ""}~${n.getAttribute("data-end") || ""}`);
       else if (t === "sig") rep = document.createTextNode((n.textContent || "").trim());
       else if (t === "link") { rep = document.createElement("a"); rep.href = n.getAttribute("data-url") || "#"; rep.textContent = l; }
@@ -1698,7 +1703,7 @@ export default function MemoApp() {
     if (!r0.collapsed) { const tw = document.createTreeWalker(ed.current, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, { acceptNode: (n) => (n.nodeType === 1 ? (n.getAttribute?.("contenteditable") === "false" ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) : (n.nodeValue.replace(/[\s\u200b\u00a0]/g, "") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP)) }); let n; while ((n = tw.nextNode())) { if (!r0.intersectsNode(n)) continue; if (n.parentElement?.closest('[contenteditable="false"]') && n.nodeType === 3) continue; const rr = document.createRange(); if (n.nodeType === 3) rr.setStart(n, 0); else rr.setStartBefore(n); rr.collapse(true); add(rr); } }
     return out;
   };
-  const actList = (kind) => {
+  const actList = (kind, ckType = "") => {
     ed.current?.focus(); const sl0 = window.getSelection(); let r0 = (sl0?.rangeCount && ed.current.contains(sl0.anchorNode)) ? sl0.getRangeAt(0).cloneRange() : restoreSel(); if (!r0) { flash("넣을 자리를 먼저 눌러주세요"); return; }
     if (kind === "code") {
       if (r0.collapsed) { const c = document.createElement("code"); c.className = "md-code"; c.textContent = "코드"; r0.insertNode(c); const rr = document.createRange(); rr.selectNodeContents(c); sl0.removeAllRanges(); sl0.addRange(rr); onInput(); return; }
@@ -1718,7 +1723,7 @@ export default function MemoApp() {
       }
       if (has(c, o)) return;
       const r = document.createRange(); r.setStart(c, o); r.collapse(true);
-      if (kind === "ck") { const chip = buildChip("check", "todo", { "data-created": nowStamp(), "data-done": "0", "data-checked": "" }); renderCheckChip(chip); const sp = document.createTextNode(" "); r.insertNode(sp); r.insertNode(chip); return; }
+      if (kind === "ck") { const chip = buildChip("check", "todo", { "data-created": nowStamp(), "data-done": "0", "data-checked": "", ...(ckType ? { "data-ck": ckType } : {}) }); renderCheckChip(chip); const sp = document.createTextNode(" "); r.insertNode(sp); r.insertNode(chip); return; }
       if (kind === "ol") r.insertNode(document.createTextNode(`${i + 1}. `));
       else { const tx = document.createTextNode(" "); r.insertNode(tx); r.insertNode(mkSpan(kind === "ul" ? "ul" : "q")); }
     });
@@ -3115,16 +3120,17 @@ export default function MemoApp() {
     const done = chip.getAttribute("data-done") === "1";
     const moved = !done && chip.getAttribute("data-moved");
     const due = chip.getAttribute("data-due") || "";
-    chip.innerHTML = `<span class="ck-box">${done ? "☑" : moved ? "▷" : "☐"}</span>${due ? `<span class="ck-due">⏰${due.slice(5)}</span>` : ""}`;
+    const kd = chip.getAttribute("data-ck") || "";
+    chip.innerHTML = `<span class="ck-box${kd ? " ck-k-" + kd : ""}">${ckGlyph(kd, done, moved)}</span>${due ? `<span class="ck-due">⏰${due.slice(5)}</span>` : ""}`;
     if (moved) chip.setAttribute("title", "다음 날로 넘김 " + moved); else chip.removeAttribute("title");
     chip.setAttribute("data-label", done ? "done" : "todo");
     if (done) chip.classList.add("ck-done"); else chip.classList.remove("ck-done");
   };
-  const actCheck = () => {
-    const chip = buildChip("check", "todo", { "data-created": nowStamp(), "data-done": "0", "data-checked": "" });
+  const actCheck = (kd = "") => {
+    const chip = buildChip("check", "todo", { "data-created": nowStamp(), "data-done": "0", "data-checked": "", ...(kd ? { "data-ck": kd } : {}) });
     renderCheckChip(chip);
     insertNodeAtCaret(chip);
-    onInput(); flash("☐ 체크박스");
+    onInput(); flash(kd === "buy" ? "◇ 살 것" : kd === "o" ? "○ 동그라미" : "☐ 체크박스");
   };
   // 미룸/마이그레이션: 미완료 체크박스를 오늘 날짜로 복제해 문서 끝에 추가
   // 체크가 있는 줄 전체(앞에 붙은 태그·표식·사람·형광까지) 노드 목록
@@ -3180,10 +3186,45 @@ export default function MemoApp() {
     flash(`${n}건 오늘로 당김 ✓`);
     return n;
   };
+  // ◇ 살 것: 📌 살 것 칸 하나에 모음 / 산 것 비우기
+  const BUY_NAME = "📌 살 것";
+  const buySection = () => {
+    const root = ed.current; const hr = [...root.querySelectorAll("hr.hr-divider")].find((h) => h.parentNode === root && (h.getAttribute("data-name") || "") === BUY_NAME);
+    if (!hr) return null; let end = hr.nextSibling; while (end && !(end.nodeType === 1 && (end.matches?.("hr.hr-divider") || end.classList?.contains("daybreak")))) end = end.nextSibling;
+    return { hr, end, has: (n) => { for (let x = hr.nextSibling; x && x !== end; x = x.nextSibling) if (x === n || (x.nodeType === 1 && x.contains(n))) return true; return false; } };
+  };
+  const gatherBuy = () => {
+    if (!ed.current) return 0; const root = ed.current;
+    let sec = buySection();
+    const items = [...root.querySelectorAll('[data-anchor="check"][data-ck="buy"]')].filter((c) => c.getAttribute("data-done") !== "1" && !c.closest('[data-locked="1"]') && !c.closest(".scrap") && !(sec && sec.has(c)));
+    if (!sec) { const br = document.createElement("br"); root.appendChild(br); const hr = makeDivider("dashed", { name: BUY_NAME }); root.appendChild(hr); sec = buySection(); }
+    let n = 0;
+    items.forEach((c) => {
+      const nodes = checkLineNodes(c); if (!nodes.length) return;
+      const last = nodes[nodes.length - 1]; const nx = last.nextSibling; const pv = nodes[0].previousSibling;
+      const line = document.createElement("div"); nodes.forEach((nd) => line.appendChild(nd));
+      // 빈 줄이 남지 않게: 앞뒤 BR 하나 정리
+      if (nx && nx.nodeType === 1 && nx.tagName === "BR" && (!pv || (pv.nodeType === 1 && pv.tagName === "BR") || pv === null)) nx.remove();
+      else if (pv && pv.nodeType === 1 && pv.tagName === "BR" && (!nx || (nx.nodeType === 1 && /^(DIV|P|HR)$/.test(nx.tagName)))) pv.remove();
+      const par = pv?.parentNode || nx?.parentNode; if (par && par !== root && par.nodeType === 1 && /^(DIV|P)$/.test(par.tagName) && !par.textContent.replace(/[\s\u200b]/g, "") && !par.querySelector("[data-anchor],img,hr")) par.remove();
+      sec.end ? root.insertBefore(line, sec.end) : root.appendChild(line); n++;
+    });
+    onInput(); setTimeout(() => { try { sec.hr.scrollIntoView({ block: "start", behavior: "smooth" }); } catch {} }, 60);
+    flash(n ? `◇ ${n}건 ${BUY_NAME}으로 모음` : `${BUY_NAME}: 새로 모을 건 없음`);
+    return n;
+  };
+  const clearBought = () => {
+    const sec = ed.current && buySection(); if (!sec) { flash(`${BUY_NAME} 칸이 아직 없어요`); return 0; }
+    const done = []; for (let x = sec.hr.nextSibling; x && x !== sec.end; x = x.nextSibling) if (x.nodeType === 1) x.querySelectorAll?.('[data-anchor="check"][data-ck="buy"][data-done="1"]').forEach((c) => done.push(c)), x.matches?.('[data-anchor="check"][data-ck="buy"][data-done="1"]') && done.push(x);
+    if (!done.length) { flash("◆ 산 것 없음"); return 0; }
+    if (!window.confirm(`${BUY_NAME}에서 ◆ 산 것 ${done.length}건을 지울까요? (실행취소로 되돌릴 수 있어요)`)) return 0;
+    done.forEach((c) => { if (!c.isConnected) return; const nodes = checkLineNodes(c); const par = nodes[0]?.parentNode; const nx = nodes[nodes.length - 1]?.nextSibling; nodes.forEach((nd) => nd.remove()); if (par && par !== ed.current && /^(DIV|P)$/.test(par.tagName) && !par.textContent.replace(/[\s\u200b]/g, "") && !par.querySelector("[data-anchor],img,hr")) par.remove(); else if (nx && nx.nodeType === 1 && nx.tagName === "BR") nx.remove(); });
+    onInput(); flash(`◆ ${done.length}건 비움`); return done.length;
+  };
   // 날짜가 바뀌었을 때: 어제까지 못 끝낸 체크
   const staleChecks = () => {
     const today = nowStamp().slice(0, 10);
-    return [...(ed.current?.querySelectorAll('[data-anchor="check"]') || [])].filter((c) => c.getAttribute("data-done") !== "1" && !c.getAttribute("data-moved") && !c.closest('[data-locked="1"]') && (c.getAttribute("data-created") || "").slice(0, 10) && (c.getAttribute("data-created") || "").slice(0, 10) < today).map((c) => c.getAttribute("data-id"));
+    return [...(ed.current?.querySelectorAll('[data-anchor="check"]') || [])].filter((c) => c.getAttribute("data-ck") !== "buy" && c.getAttribute("data-done") !== "1" && !c.getAttribute("data-moved") && !c.closest('[data-locked="1"]') && (c.getAttribute("data-created") || "").slice(0, 10) && (c.getAttribute("data-created") || "").slice(0, 10) < today).map((c) => c.getAttribute("data-id"));
   };
   const carryModeRef = useRef("ask"); useEffect(() => { carryModeRef.current = carryMode; }, [carryMode]);
   const checkCarry = () => {
@@ -4134,7 +4175,7 @@ export default function MemoApp() {
       if (anchor === "ts") { out += n.getAttribute("data-role") === "close" ? `⟦◷/${label}⟧` : `⟦◷${label}⟧`; return; }
       if (anchor === "mood") { out += `⟦☺${label}⟧`; return; }
       if (anchor === "link") { const u = (n.getAttribute("data-url") || "").replace(/==/g, "%3D%3D").replace(/\)/g, "%29"); out += `[${label.replace(/([\[\]\\])/g, "\\$1")}](${u})`; return; }
-      if (anchor === "check") { const done = n.getAttribute("data-done") === "1"; const mv = !done && n.getAttribute("data-moved"); const c = n.getAttribute("data-created") || ""; const k = done ? (n.getAttribute("data-checked") || "") : (mv || ""); const du = n.getAttribute("data-due") || ""; out += `[${done ? "x" : mv ? ">" : " "}]{${c}${du ? " ⏰" + du : ""}${k ? ">" + k : ""}}`; return; }
+      if (anchor === "check") { const done = n.getAttribute("data-done") === "1"; const mv = !done && n.getAttribute("data-moved"); const c = n.getAttribute("data-created") || ""; const k = done ? (n.getAttribute("data-checked") || "") : (mv || ""); const du = n.getAttribute("data-due") || ""; const kd = ckMark[n.getAttribute("data-ck") || ""] || ""; out += `[${done ? "x" : mv ? ">" : " "}]{${kd}${c}${du ? " ⏰" + du : ""}${k ? ">" + k : ""}}`; return; }
       if (anchor === "period") { out += `⟦▦${n.getAttribute("data-start") || ""}|${n.getAttribute("data-end") || ""}⟧`; return; }
       if (anchor === "sig") { out += `⟦✦${n.getAttribute("data-sig") || "star"}⟧`; return; }
       if (anchor === "wikilink") { out += `[[${label.replace(/\]/g, "")}]]`; return; }
@@ -4811,7 +4852,7 @@ export default function MemoApp() {
     // ⑥ 링크 [라벨](주소)
     h = h.replace(/\[([^\]\n]*)\]\(((?:https?:\/\/|www\.)[^)\s]+)\)/g, (_, l, u) => { const url = unesc(u).replace(/%3D%3D/g, "==").replace(/%29/g, ")"); const label = unesc(l).trim() || hostOf(url); return `<span data-anchor="link" data-id="${uid()}" data-url="${esc(url)}" data-label="${esc(label)}" contenteditable="false" class="chip chip-link"><img class="lk-fav" src="${esc(faviconUrl(url))}" alt="" onerror="this.style.display='none'"><span class="chip-txt">${esc(label)}</span><span class="lk-ext">↗</span></span>`; });
     // ⑦ 체크박스 [ ]{만든시각} / [x]{만든시각>체크시각}
-    h = h.replace(/\[( |x|&gt;)\]\{([^}]*?)(?:&gt;([^}]*))?\}/g, (_, g, created0, checked) => { const done = g === "x"; const mv = g === "&gt;"; const dm = (created0 || "").match(/^(.*?)\s*⏰(\d{4}-\d{2}-\d{2})\s*$/); const created = dm ? dm[1] : created0; const due = dm ? dm[2] : ""; return `<span data-anchor="check" data-id="${uid()}" data-label="${done ? "done" : "todo"}" data-created="${esc(unesc(created || ""))}"${due ? ` data-due="${due}"` : ""} data-done="${done ? "1" : "0"}" data-checked="${done ? esc(unesc(checked || "")) : ""}"${mv ? ` data-moved="${esc(unesc(checked || "x"))}" title="다음 날로 넘김"` : ""} contenteditable="false" class="chip chip-check${done ? " ck-done" : ""}"><span class="ck-box">${done ? "☑" : mv ? "▷" : "☐"}</span>${due ? `<span class="ck-due">⏰${due.slice(5)}</span>` : ""}</span>`; });
+    h = h.replace(/\[( |x|&gt;)\]\{([^}]*?)(?:&gt;([^}]*))?\}/g, (_, g, created00, checked) => { const done = g === "x"; const mv = g === "&gt;"; const km = (created00 || "").match(/^([◇○])\s*/); const kd = km ? (km[1] === "◇" ? "buy" : "o") : ""; const created0 = km ? created00.slice(km[0].length) : created00; const dm = (created0 || "").match(/^(.*?)\s*⏰(\d{4}-\d{2}-\d{2})\s*$/); const created = dm ? dm[1] : created0; const due = dm ? dm[2] : ""; return `<span data-anchor="check" data-id="${uid()}" data-label="${done ? "done" : "todo"}"${kd ? ` data-ck="${kd}"` : ""} data-created="${esc(unesc(created || ""))}"${due ? ` data-due="${due}"` : ""} data-done="${done ? "1" : "0"}" data-checked="${done ? esc(unesc(checked || "")) : ""}"${mv ? ` data-moved="${esc(unesc(checked || "x"))}" title="다음 날로 넘김"` : ""} contenteditable="false" class="chip chip-check${done ? " ck-done" : ""}"><span class="ck-box${kd ? " ck-k-" + kd : ""}">${ckGlyph(kd, done, mv)}</span>${due ? `<span class="ck-due">⏰${due.slice(5)}</span>` : ""}</span>`; });
     // ⑧ 옛 형식 토큰 (예전 백업도 계속 읽힘)
     h = h.replace(/⟦◷\/(.+?)⟧/g, (_, l) => `<span data-anchor="ts" data-id="${uid()}" data-role="close" data-label="${esc(l)}" contenteditable="false" class="chip chip-ts chip-ts-close"><span class="chip-txt">⌟ ${esc(l)} 끝</span></span>`);
     h = h.replace(/⟦◷(.+?)⟧/g, (_, l) => `<span data-anchor="ts" data-id="${uid()}" data-role="open" data-label="${esc(l)}" contenteditable="false" class="chip chip-ts"><span class="chip-txt">◷\u2009${esc(l)}</span></span>`);
@@ -5342,8 +5383,10 @@ export default function MemoApp() {
         <div className="drop">
           <button className="abtn" title="체크 · 넘기기">☐ 체크 ▾</button>
           <div className="menu">
-            <button className="menu-i" onClick={actCheck}>☐ 체크 넣기</button>
-            <button className="menu-i" onClick={() => { const ids = [...(ed.current?.querySelectorAll('[data-anchor="check"]') || [])].filter((c) => c.getAttribute("data-done") !== "1" && !c.getAttribute("data-moved") && !c.closest('[data-locked="1"]')).map((c) => c.getAttribute("data-id")); if (!ids.length) flash("넘길 체크 없음"); else migrateChecks(ids); }}>⟲ 못 끝낸 것 지금 당기기 <span className="menu-k">줄째로</span></button>
+            <button className="menu-i" onClick={() => actCheck()}>☐ 할 일 넣기</button>
+            <button className="menu-i ck-sub" onClick={() => actCheck("buy")}>◇ 살 것 <span className="menu-k">안 당겨짐</span></button>
+            <button className="menu-i ck-sub" onClick={() => actCheck("o")}>○ 동그라미 <span className="menu-k">뜻은 자유</span></button>
+            <button className="menu-i" onClick={() => { const ids = [...(ed.current?.querySelectorAll('[data-anchor="check"]') || [])].filter((c) => c.getAttribute("data-ck") !== "buy" && c.getAttribute("data-done") !== "1" && !c.getAttribute("data-moved") && !c.closest('[data-locked="1"]')).map((c) => c.getAttribute("data-id")); if (!ids.length) flash("넘길 체크 없음"); else migrateChecks(ids); }}>⟲ 못 끝낸 것 지금 당기기 <span className="menu-k">줄째로</span></button>
             <div className="menu-h">날짜가 바뀌면 못 끝낸 체크를</div>
             {[["ask", "물어보기"], ["auto", "자동으로 당기기"], ["off", "그냥 두기"]].map(([k, l]) => <button key={k} className="menu-i" onClick={() => setCarryMode(k)}>{carryMode === k ? "◉" : "○"} {l}</button>)}
           </div>
@@ -5362,6 +5405,8 @@ export default function MemoApp() {
             <button className="menu-i" onClick={() => actList("q")}>▍ 인용 <span className="menu-k">줄 맨 앞</span></button>
             <button className="menu-i" onClick={() => actList("code")}>` 코드 <span className="menu-k">고른 글자를 코드 글씨로</span></button>
             <button className="menu-i" onClick={() => actList("ck")}>☐ 체크 목록 <span className="menu-k">고른 줄마다 체크 · 다시 누르면 떼기</span></button>
+            <button className="menu-i" onClick={() => actList("ck", "buy")}>◇ 살 것 <span className="menu-k">날마다 안 당겨짐 · 📌 살 것에 모음</span></button>
+            <button className="menu-i" onClick={() => actList("ck", "o")}>○ 동그라미 <span className="menu-k">뜻은 마음대로 · 할 일처럼 이월</span></button>
             <button className="menu-i" onClick={() => indentLines(1)}>→ 들여쓰기 <span className="menu-k">불릿은 한 단계 안으로 · 여러 줄 가능</span></button>
             <button className="menu-i" onClick={() => indentLines(-1)}>← 내어쓰기</button>
             <button className="menu-i" onClick={actKimchil}>▮ 김칠 <span className="menu-k">눌러야 보임 · ||글||</span></button>
@@ -5779,6 +5824,7 @@ export default function MemoApp() {
               </div>
             )}
             {(anchorMenu.type === "tag" || anchorMenu.type === "person" || anchorMenu.type === "sig") && <button className="menu-i" onClick={() => { setCollect({ type: anchorMenu.type, label: anchorMenu.label }); setAnchorMenu(null); }}>≡ {anchorMenu.type === "sig" ? "이 표식 모아보기" : "청크 모아보기"}</button>}
+            {anchorMenu.type === "check" && (() => { const el0 = ed.current?.querySelector(`[data-anchor="check"][data-id="${anchorMenu.id}"]`); const k0 = el0?.getAttribute("data-ck") || ""; return <div className="menu-i ck-kindrow" role="group" aria-label="체크 종류">{CK_KINDS.map(([k, g, n]) => <button key={k || "t"} className={"chipbtn" + (k0 === k ? " on" : "")} aria-pressed={k0 === k} onClick={() => { setAnchorMenu(null); if (!el0) return; if (k) el0.setAttribute("data-ck", k); else el0.removeAttribute("data-ck"); if (k === "buy") el0.removeAttribute("data-moved"); renderCheckChip(el0); onInput(); flash(g + " " + n); }}>{g} {n}</button>)}</div>; })()}
             {anchorMenu.type === "check" && <button className="menu-i" onClick={() => { const el = ed.current?.querySelector(`[data-anchor="check"][data-id="${anchorMenu.id}"]`); setAnchorMenu(null); if (!el) return; const cur = el.getAttribute("data-due") || ""; const v = window.prompt("마감일 (YYYY-MM-DD, 비우면 없앰)", cur || nowStamp().slice(0, 10)); if (v === null) return; const t = v.trim().replace(/[./]/g, "-"); if (!t) el.removeAttribute("data-due"); else if (/^\d{4}-\d{2}-\d{2}$/.test(t)) el.setAttribute("data-due", t); else { flash("날짜 형식: 2026-12-20"); return; } renderCheckChip(el); onInput(); flash(t ? "⏰ 마감 " + t : "마감일 없앰"); }}>⏰ 마감일 {(() => { const d = ed.current?.querySelector(`[data-anchor="check"][data-id="${anchorMenu.id}"]`)?.getAttribute("data-due"); return d ? `(${d})` : "정하기"; })()}</button>}
             <button className="menu-i" onClick={() => anchorMenuEdit(anchorMenu)}>✎ 편집·정보</button>
             {["tag", "person", "bookmark", "block"].includes(anchorMenu.type) && (
@@ -5914,7 +5960,7 @@ export default function MemoApp() {
 
       {moodEditor && <MoodEditor init={moodEditor} tags={tagList.map(([t]) => t)} people={people} onInsert={insertMood} onCancel={() => setMoodEditor(null)} />}
       {showCal && <Calendar onToggleCk={(id) => { const el = id && ed.current?.querySelector(`[data-anchor="check"][data-id="${id}"]`); if (el) toggleCheck(el); }} month={calMonth} setMonth={setCalMonth} moodsByDay={moodsByDay} tsList={index.filter((a) => a.type === "ts" && a.role !== "close")} moodMeta={moodMeta} blockList={index.filter((a) => a.type === "block")} periodList={index.filter((a) => a.type === "period")} checkList={index.filter((a) => a.type === "check")} schedList={showCal ? collectSchedsAll() : []} onJumpNode={(it) => { setShowCal(false); setTimeout(() => jumpSched(it), 30); }} ed={ed} onJump={(id) => { jump(id); setShowCal(false); }} onClose={() => setShowCal(false)} />}
-      {showDigest && <DigestModal onJumpNode={(n) => { setShowDigest(false); setTimeout(() => { if (n?.isConnected) jumpNode(n); }, 80); }} key={digestKey} initialTags={digestTags} index={index} ed={ed} moodMeta={moodMeta} bookmarkMeta={bookmarkMeta} hlMeta={hlMeta} blockMeta={blockMeta} hlNames={hlNames} onRenameHl={(slot, name) => setHlNames((o) => { const n = { ...o }; if (name) n[slot] = name; else delete n[slot]; return n; })} initialTab={digestTab} initialRange={digestRange} onMigrate={migrateChecks} onJump={(id) => { setShowDigest(false); jump(id); }} onHlTidy={(mode) => setHlTidy({ mode, text: exportHlTidy() })} onRecolorHl={(id, slot) => { ed.current?.querySelectorAll(`[data-hl][data-id="${id}"]`).forEach((x) => x.setAttribute("data-hl", slot)); onInput(); flash("색 바꿈"); }} onEditHl={(id) => openHlEditor(id)} onJumpHl={jumpHighlight} onOpenLink={(u) => window.open(u, "_blank", "noopener")} onClose={() => setShowDigest(false)} />}
+      {showDigest && <DigestModal onJumpNode={(n) => { setShowDigest(false); setTimeout(() => { if (n?.isConnected) jumpNode(n); }, 80); }} key={digestKey} initialTags={digestTags} index={index} ed={ed} moodMeta={moodMeta} bookmarkMeta={bookmarkMeta} hlMeta={hlMeta} blockMeta={blockMeta} hlNames={hlNames} onRenameHl={(slot, name) => setHlNames((o) => { const n = { ...o }; if (name) n[slot] = name; else delete n[slot]; return n; })} initialTab={digestTab} initialRange={digestRange} onMigrate={migrateChecks} onGatherBuy={() => { setShowDigest(false); setTimeout(gatherBuy, 50); }} onClearBought={() => { setShowDigest(false); setTimeout(clearBought, 50); }} onJump={(id) => { setShowDigest(false); jump(id); }} onHlTidy={(mode) => setHlTidy({ mode, text: exportHlTidy() })} onRecolorHl={(id, slot) => { ed.current?.querySelectorAll(`[data-hl][data-id="${id}"]`).forEach((x) => x.setAttribute("data-hl", slot)); onInput(); flash("색 바꿈"); }} onEditHl={(id) => openHlEditor(id)} onJumpHl={jumpHighlight} onOpenLink={(u) => window.open(u, "_blank", "noopener")} onClose={() => setShowDigest(false)} />}
       {hlEditor && <HlEditor data={hlEditor} hlNames={hlNames} onSave={saveHl} onCancel={() => setHlEditor(null)} onReselect={(d) => { saveHl({ ...d, slot: undefined }); const el = ed.current?.querySelector(`[data-hl][data-id="${d.id}"]`); setReselectHl({ id: d.id, slot: el?.getAttribute("data-hl") || "h1", text: (el?.textContent || "").slice(0, 20) }); setHlEditor(null); flash("새 범위를 드래그하고 확인을 누르세요"); }} />}
       {personEditor && <PersonEditor person={personEditor} tabs={tabs.list} onSave={savePerson} onCancel={() => setPersonEditor(null)} />}
       {printMode && <div className="print-exit"><span>인쇄 모드 · 다 됐으면</span><button className="gbtn" onClick={() => { try { window.print(); } catch {} }}>🖨 다시</button><button className="gbtn primary" onClick={endPrint}>✕ 인쇄 끝내기</button></div>}
@@ -7224,7 +7270,7 @@ function MoodEditor({ init, tags = [], people = [], onInsert, onCancel }) {
 
 // ── 캘린더 ───────────────────────────────────────────────
 // ── 갈무리 허브 (기간별 · 색별) ──────────────────────────
-function DigestModal({ onJumpNode, initialTags, index, ed, moodMeta, bookmarkMeta, hlMeta, blockMeta, hlNames = {}, onRenameHl, onRecolorHl, onEditHl, onHlTidy, initialTab, initialRange, onMigrate, onJump, onJumpHl, onOpenLink, onClose }) {
+function DigestModal({ onJumpNode, initialTags, index, ed, moodMeta, bookmarkMeta, hlMeta, blockMeta, hlNames = {}, onRenameHl, onRecolorHl, onEditHl, onHlTidy, initialTab, initialRange, onMigrate, onGatherBuy, onClearBought, onJump, onJumpHl, onOpenLink, onClose }) {
   const [tab, setTab] = useState(initialTab || "period");
   const [range, setRange] = useState(initialRange || "7"); // today | 7 | 30 | all | month | custom
   const [fTags, setFTags] = useState([]); // 선택된 필터 ["tag:라벨","person:라벨"]
@@ -7238,6 +7284,8 @@ function DigestModal({ onJumpNode, initialTags, index, ed, moodMeta, bookmarkMet
   const setExpFmt = (v) => { setExpFmt0(v); try { localStorage.setItem("mmm:expFmt", v); } catch {} };
   const fmtText = (t) => (expFmt === "txt" ? mdToPlain(t) : t);
   const [ckShow, setCkShow0] = useState(() => { try { return JSON.parse(localStorage.getItem("mmm:ckShow")) || { open: true, done: true, moved: false }; } catch { return { open: true, done: true, moved: false }; } });
+  const [ckType, setCkType0] = useState(() => { try { return localStorage.getItem("mmm:ckType") ?? ""; } catch { return ""; } });
+  const setCkType = (k) => { setCkType0(k); try { localStorage.setItem("mmm:ckType", k); } catch {} };
   const setCkShow = (k) => { const n = { ...ckShow, [k]: !ckShow[k] }; setCkShow0(n); try { localStorage.setItem("mmm:ckShow", JSON.stringify(n)); } catch {} };
   // 태그 내보내기
   const [tgCopied, setTgCopied] = useState(""); const [tgOpen, setTgOpen] = useState(() => new Set()); const [tgShut, setTgShut] = useState(() => new Set()); const [tgMore, setTgMore] = useState(false); const [tgSel, setTgSel] = useState(() => initialTags || []); const [tgAll, setTgAll] = useState(false); const [tgScope, setTgScope] = useState("line"); const [tgOff, setTgOff] = useState(() => new Set()); const [tgQ, setTgQ] = useState("");
@@ -7297,7 +7345,9 @@ function DigestModal({ onJumpNode, initialTags, index, ed, moodMeta, bookmarkMet
   const ckBasisDay = (a) => { const v = ckBasis === "done" ? (a.done ? a.checked : "") : ckBasis === "due" ? a.due : a.created; const m = (v || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[1] + m[2] + m[3] : ""; };
   const checksAll = index.filter((a) => a.type === "check" && passFilter(a));
   const ckKind = (a) => (a.done ? "done" : a.moved ? "moved" : "open");
-  const checks = checksAll.filter((a) => ckShow[ckKind(a)] && (ckBasis !== "created" && !ckBasisDay(a) ? false : ckRange === "all" ? true : inRange(ckBasisDay(a), ckRange)));
+  const ckTypeN = { "": checksAll.filter((a) => !a.ck).length, buy: checksAll.filter((a) => a.ck === "buy").length, o: checksAll.filter((a) => a.ck === "o").length };
+  // 살 것 남은 건 날짜 상관없이 늘 보임
+  const checks = checksAll.filter((a) => (ckType === "all" || (a.ck || "") === ckType) && ckShow[ckKind(a)] && (a.ck === "buy" && !a.done && !a.moved ? true : ckBasis !== "created" && !ckBasisDay(a) ? false : ckRange === "all" ? true : inRange(ckBasisDay(a), ckRange)));
   const DOM_ALIAS = { "youtu.be": "youtube.com", "m.youtube.com": "youtube.com", "x.com": "twitter.com", "mobile.twitter.com": "twitter.com", "m.blog.naver.com": "blog.naver.com", "n.news.naver.com": "news.naver.com", "m.news.naver.com": "news.naver.com" };
   const domOf = (u) => { const d = (u || "").replace(/^https?:\/\//, "").replace(/^www\./, "").split(/[/?#]/)[0].toLowerCase(); return DOM_ALIAS[d] || d.replace(/^m\./, ""); };
   const linksAll = index.filter((a) => a.type === "link" && passFilter(a));
@@ -7460,7 +7510,7 @@ function DigestModal({ onJumpNode, initialTags, index, ed, moodMeta, bookmarkMet
           order.sort((x, y) => ckGroup === "date" ? y.localeCompare(x) : 0);
           const row = (a) => (
             <button key={a.id} className="digest-i" onClick={() => onJump(a.id)}>
-              <span className="digest-m" style={{ color: a.done ? "#3B8B5A" : "var(--muted)" }}>{a.done ? "☑" : a.moved ? "▷" : "☐"}</span>
+              <span className="digest-m" style={{ color: a.done ? "#3B8B5A" : "var(--muted)" }}>{ckGlyph(a.ck, a.done, a.moved)}</span>
               <span className="digest-t" style={a.done ? { textDecoration: "line-through", opacity: 0.6 } : null}>{a.note || "(내용 없음)"}</span>
               <span className="digest-c">만듦 {a.created ? a.created.slice(5) : "—"}{a.due ? ` · ⏰${a.due.slice(5)}` : ""}{a.done && a.checked ? ` · 완료 ${a.checked.slice(5)}` : ""}</span>
             </button>
@@ -7470,9 +7520,20 @@ function DigestModal({ onJumpNode, initialTags, index, ed, moodMeta, bookmarkMet
               <div className="digest-title">✓ 체크리스트</div>
               <div className="digest-sum" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <span>총 {checks.length} · 완료 {checks.filter((c) => c.done).length} / 남음 {checks.filter((c) => !c.done && !c.moved).length}{checks.some((c) => c.moved) ? ` · 넘김 ${checks.filter((c) => c.moved && !c.done).length}` : ""}</span>
-                {checks.filter((c) => !c.done && !c.moved).length > 0 && <button className="gbtn" style={{ fontSize: 12 }} onClick={() => { const ids = checks.filter((c) => !c.done && !c.moved).map((c) => c.id); onMigrate?.(ids); onClose(); }} title="미완료를 오늘 날짜로 복제">⟲ 오늘로 당기기</button>}
+                {checks.filter((c) => !c.done && !c.moved && c.ck !== "buy").length > 0 && <button className="gbtn" style={{ fontSize: 12 }} onClick={() => { const ids = checks.filter((c) => !c.done && !c.moved && c.ck !== "buy").map((c) => c.id); onMigrate?.(ids); onClose(); }} title="미완료를 오늘 날짜로 복제">⟲ 오늘로 당기기</button>}
                 <ExportBar />
               </div>
+              <div className="ckgroup-row ck-typerow">
+                <span className="digest-fl">종류</span>
+                {CK_KINDS.map(([k, g, n]) => <button key={k || "t"} className={"chipbtn" + (ckType === k ? " on" : "") + (k ? " ck-minor" : "")} aria-pressed={ckType === k} onClick={() => setCkType(k)}>{g} {n} <span className="ck-n">{ckTypeN[k]}</span></button>)}
+                <button className={"chipbtn ck-minor" + (ckType === "all" ? " on" : "")} aria-pressed={ckType === "all"} onClick={() => setCkType("all")}>전부</button>
+              </div>
+              {ckType === "buy" && <div className="ckgroup-row">
+                <span className="digest-fl">살 것</span>
+                <button className="gbtn" style={{ fontSize: 12 }} onClick={() => onGatherBuy?.()} title="여기저기 적은 ◇를 📌 살 것 칸으로 옮겨 모음">📌 한 곳에 모으기</button>
+                <button className="gbtn" style={{ fontSize: 12 }} onClick={() => { const t = checks.filter((c) => c.ck === "buy" && !c.done).map((c) => "◇ " + (c.note || "")).join("\n"); if (!t) return; try { navigator.clipboard.writeText(t); } catch {} setCopied?.("장보기 목록 복사됨"); }}>⧉ 장보기 목록 복사</button>
+                <button className="gbtn" style={{ fontSize: 12 }} onClick={() => onClearBought?.()} title="📌 살 것 칸의 ◆ 산 것만 지움">◆ 산 것 비우기</button>
+              </div>}
               <div className="ckgroup-row">
                 <span className="digest-fl">상태</span>
                 {[["open", "☐ 남음"], ["done", "☑ 완료"], ["moved", "▷ 넘긴 것(당긴 원래 자리)"]].map(([k, n]) => <button key={k} className={"chipbtn" + (ckShow[k] ? " on" : "")} aria-pressed={!!ckShow[k]} onClick={() => setCkShow(k)} title={ckShow[k] ? "포함 중 · 누르면 빼기" : "빠짐 · 누르면 넣기"}>{ckShow[k] ? "✓ " : "✕ "}{n} {checksAll.filter((c) => ckKind(c) === k).length}</button>)}
@@ -8149,6 +8210,14 @@ const CSS = `
 .chip-check{ background:transparent; border-color:transparent; padding:0 3px; cursor:pointer; font-size:1em; }
 .chip-check .ck-box{ font-size:1.05em; color:var(--muted); }
 .chip-check.ck-done .ck-box{ color:#3B8B5A; }
+.chip-check .ck-box.ck-k-buy{ color:#B7791F; }
+.chip-check.ck-done .ck-box.ck-k-buy{ color:#B7791F; opacity:.75; }
+.chip-check .ck-box.ck-k-o{ color:#6B7A99; }
+.ck-kindrow{ display:flex; gap:6px; flex-wrap:wrap; cursor:default; }
+.ck-typerow .chipbtn.ck-minor{ font-size:11.5px; opacity:.85; }
+.ck-typerow .chipbtn.ck-minor.on{ opacity:1; }
+.menu-i.ck-sub{ font-size:.92em; padding-left:22px; opacity:.9; }
+.ck-n{ opacity:.6; font-size:.9em; margin-left:2px; }
 .chip-period{ color:#7A5CC4; cursor:pointer; } .mode-dark .chip-period{ color:#B49AE8; }
 .chip-period:hover{ background:var(--bar2); border-color:var(--accent); }
 .chip-sig{ background:transparent; border-color:transparent; padding:0 2px; font-weight:800; }
