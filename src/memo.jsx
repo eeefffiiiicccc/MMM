@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.46.0"; // 업데이트마다 올림
+const VERSION = "0.46.1"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -1596,12 +1596,32 @@ export default function MemoApp() {
 
   // 구분선(hr) 등 ce=false 요소가 커서 옆에 있으면 지워주기
   const delArm = useRef(null);
+  const bigEl = (x) => x && x.nodeType === 1 && (x.classList?.contains("hr-divider") || x.classList?.contains("daybreak") || x.classList?.contains("scrap") || x.classList?.contains("sec-wrap") || x.tagName === "TABLE" || x.getAttribute?.("data-anchor") === "block");
+  const askRemove = (el) => {
+    const what = el.tagName === "TABLE" ? "▦ 이 표" : el.classList.contains("scrap") ? `📎 이 접기(${(el.getAttribute("data-title") || "").slice(0, 20) || "제목 없음"})` : el.getAttribute?.("data-anchor") === "block" ? "이 블럭" : el.classList.contains("sec-wrap") ? "이 접힌 구간" : "이 선";
+    if (!window.confirm(`${what}을(를) 통째로 지울까요?\n(내용 포함 · 실행취소로 되돌릴 수 있어요)`)) return;
+    const nx = el.nextSibling; el.remove(); if (nx && nx.nodeType === 1 && nx.tagName === "BR" && nx.previousSibling?.nodeType === 1 && nx.previousSibling.tagName === "BR") nx.remove();
+    ensureEditableTail(); onInput(); scan(); flash("지웠어요 · 실행취소로 되돌릴 수 있어요");
+  };
   const removeAdjacentDivider = (dir) => {
     const s = window.getSelection();
     if (!s.rangeCount) return false;
     const r = s.getRangeAt(0);
     if (!r.collapsed) return false;
     const node = r.startContainer, off = r.startOffset;
+    // 줄이 상자(DIV)로 된 경우(폰 Enter): 줄 맨 앞/끝에서 옆이 접기·표·선이면 브라우저 기본 지우기(병합) 대신 처리
+    { const root = ed.current; let line = node; while (line && line.parentNode !== root) line = line.parentNode;
+      if (line && line !== node.parentNode?.closest?.(".scrap") && line.nodeType === 1 && /^(DIV|P)$/.test(line.tagName) && !line.className && !line.closest(".scrap")) {
+        const rr = document.createRange(); if (dir === "back") { rr.setStart(line, 0); rr.setEnd(node, off); } else { rr.setStart(node, off); rr.setEnd(line, line.childNodes.length); }
+        const edge = !rr.toString().replace(/[\s\u200b\u00a0]/g, "") && !rr.cloneContents().querySelector?.("[data-anchor],img");
+        let sib = dir === "back" ? line.previousSibling : line.nextSibling; while (sib && sib.nodeType === 3 && !sib.nodeValue.replace(/[\s\u200b\u00a0]/g, "")) sib = dir === "back" ? sib.previousSibling : sib.nextSibling;
+        if (edge && bigEl(sib)) {
+          const empty = !(line.textContent || "").replace(/[\s\u200b\u00a0]/g, "") && !line.querySelector("[data-anchor],img");
+          if (empty) { const after = line.nextSibling; line.remove(); const r2 = document.createRange(); if (dir === "back") r2.setStartAfter(sib); else if (after) r2.setStartBefore(after); else r2.setStartAfter(sib); r2.collapse(true); s.removeAllRanges(); s.addRange(r2); savedSel.current = r2.cloneRange(); ensureEditableTail(); onInput(); return true; }
+          askRemove(sib); return true;
+        }
+        if (edge && sib && sib.nodeType === 1 && /^(DIV|P)$/.test(sib.tagName) && !sib.className && !(sib.textContent || "").replace(/[\s\u200b\u00a0]/g, "") && !sib.querySelector("[data-anchor],img")) { sib.remove(); onInput(); return true; }
+      } }
     let cand;
     if (dir === "back") {
       if (node.nodeType === 3) cand = off > 0 ? null : node.previousSibling;
@@ -1625,14 +1645,12 @@ export default function MemoApp() {
         const rr = document.createRange(); if (dir === "back") rr.setStartAfter(cand); else rr.setStartBefore(cand); rr.collapse(true); const ss = window.getSelection(); ss.removeAllRanges(); ss.addRange(rr); savedSel.current = rr.cloneRange();
         onInput(); return true;
       }
-      if (cand.classList.contains("sec-wrap")) { flash("접힌 구간이에요 — 선 왼쪽 끝을 눌러 펼친 뒤 지우세요"); return true; }
-      const arm = delArm.current;
-      if (arm && arm.el === cand && Date.now() - arm.at < 2500) { delArm.current = null; cand.remove(); onInput(); flash("지웠어요 · 실행취소로 되돌릴 수 있어요"); return true; }
-      delArm.current = { el: cand, at: Date.now() }; cand.classList.add("flash"); setTimeout(() => cand.classList.remove("flash"), 1200);
-      flash(cand.tagName === "TABLE" ? "▦ 표 — 한 번 더 누르면 통째로 지워져요" : cand.classList.contains("scrap") ? "📎 접기 — 한 번 더 누르면 통째로 지워져요" : "선 — 한 번 더 누르면 지워져요");
+      cand.classList.add("flash"); setTimeout(() => cand.classList.remove("flash"), 1200);
+      askRemove(cand);
       return true;
     }
     if (cand.tagName === "BR") { cand.remove(); onInput(); return true; }
+    if (/^(DIV|P)$/.test(cand.tagName) && !cand.className && !(cand.textContent || "").replace(/[\s\u200b\u00a0]/g, "") && !cand.querySelector("[data-anchor],img")) { cand.remove(); onInput(); return true; }
     const anc = cand.getAttribute?.("data-anchor");
     if (anc && cand.getAttribute("contenteditable") === "false") { cand.remove(); onInput(); return true; }
     return false;
@@ -1667,7 +1685,8 @@ export default function MemoApp() {
     if (r.collapsed === false) r.deleteContents(); r.collapse(true); sl.removeAllRanges(); sl.addRange(r); savedSel.current = r.cloneRange();
     onInput(); flash("📎·표·블럭은 반쯤 걸치면 안 지워요 · 통째로 고르면 지워져요"); return true;
   };
-  useEffect(() => { const e0 = ed.current; if (!e0) return; const h = (ev) => { if (/^delete/.test(ev.inputType || "") && guardRangeDelete()) ev.preventDefault(); }; e0.addEventListener("beforeinput", h); return () => e0.removeEventListener("beforeinput", h); }, [ready]); // eslint-disable-line
+  const delRef = useRef(null); delRef.current = { guard: guardRangeDelete, adj: removeAdjacentDivider, chip: deleteChipBefore };
+  useEffect(() => { const e0 = ed.current; if (!e0) return; const h = (ev) => { const t = ev.inputType || ""; if (!/^delete/.test(t)) return; ev.__mmmDel = true; const D = delRef.current; if (D.guard()) { ev.preventDefault(); return; } if (t === "deleteContentBackward" || t === "deleteContentForward") { if (D.adj(t === "deleteContentBackward" ? "back" : "fwd")) { ev.preventDefault(); return; } if (t === "deleteContentBackward" && D.chip?.()) ev.preventDefault(); } }; e0.addEventListener("beforeinput", h); return () => e0.removeEventListener("beforeinput", h); }, [ready]); // eslint-disable-line
   // 메뉴: 불릿·번호·인용 (여러 줄이면 줄마다, 이미 있으면 떼기) · 코드
   const lineStartsIn = (r0) => {
     const out = []; const seen = new Set(); const key = (c, o) => { const n = c.nodeType === 1 ? c.childNodes[o] || c : c; if (!n.__mmk) n.__mmk = Math.random().toString(36).slice(2); return n.__mmk + ":" + (c.nodeType === 1 ? "e" : o); };
@@ -1725,7 +1744,7 @@ export default function MemoApp() {
     if (e.inputType === "insertParagraph" || e.inputType === "insertLineBreak") {
       if (doEnter()) e.preventDefault();
     }
-    if (e.inputType === "deleteContentBackward" || e.inputType === "deleteContentForward") {
+    if ((e.inputType === "deleteContentBackward" || e.inputType === "deleteContentForward") && !e.nativeEvent?.__mmmDel) {
       if (removeAdjacentDivider(e.inputType === "deleteContentBackward" ? "back" : "fwd")) { e.preventDefault(); return; }
       if (e.inputType === "deleteContentBackward" && deleteChipBefore()) e.preventDefault();
     }
@@ -3715,6 +3734,8 @@ export default function MemoApp() {
   // 열 때 맨 위 대신 쓰던 곳으로
   const openedAt = useRef(false);
   const touchedRef = useRef(false);
+  // 폰 키보드 높이만큼 떠 있는 창(스크랩 태그 창 등)을 위로
+  useEffect(() => { const vv = window.visualViewport; if (!vv) return; const f = () => { const off = Math.max(0, window.innerHeight - vv.height - vv.offsetTop); document.documentElement.style.setProperty("--kb", off + "px"); }; f(); vv.addEventListener("resize", f); vv.addEventListener("scroll", f); return () => { vv.removeEventListener("resize", f); vv.removeEventListener("scroll", f); }; }, []);
   useEffect(() => { const f = () => { touchedRef.current = true; }; window.addEventListener("pointerdown", f, true); window.addEventListener("keydown", f, true); window.addEventListener("wheel", f, true); return () => { window.removeEventListener("pointerdown", f, true); window.removeEventListener("keydown", f, true); window.removeEventListener("wheel", f, true); }; }, []);
   useEffect(() => { if (!ready || openedAt.current) return; openedAt.current = true; const ts = [700, 2200, 4500].map((ms) => setTimeout(() => { if (ms > 700 && touchedRef.current) return; try { jumpLastEdit(true); } catch {} }, ms)); return () => ts.forEach(clearTimeout); }, [ready]); // eslint-disable-line
   // 구획 왼쪽 띠: 선 아래 구간을 한 덩어리로 (화면에만 그림, 글에는 안 들어감)
@@ -4503,13 +4524,14 @@ export default function MemoApp() {
   };
   // 들어온 스크랩에 제목·태그 한 번만 권하기 (무시해도 됨)
   const [intake, setIntake] = useState(null);
-  const openIntake = (box) => { if (!box.getAttribute("data-sid")) box.setAttribute("data-sid", uid()); const peek = (box.textContent || "").replace(/[\u200b\u2060-\u2064]/g, "").replace(/\s+/g, " ").trim().slice(0, 40); const cur = [...box.querySelectorAll(':scope > .scrap-tags [data-anchor="tag"]')].map((c) => c.getAttribute("data-label")); setIntake({ sid: box.getAttribute("data-sid"), title: box.getAttribute("data-title") || "", peek, cur }); };
+  const openIntake = (box) => { try { if (window.matchMedia?.("(pointer: coarse)").matches) document.activeElement?.blur?.(); } catch {} openIntake0(box); };
+  const openIntake0 = (box) => { if (!box.getAttribute("data-sid")) box.setAttribute("data-sid", uid()); const peek = (box.textContent || "").replace(/[\u200b\u2060-\u2064]/g, "").replace(/\s+/g, " ").trim().slice(0, 40); const cur = [...[...box.querySelectorAll(':scope > .scrap-tags [data-anchor="tag"]')].map((c) => c.getAttribute("data-label")), ...[...box.querySelectorAll(':scope > .scrap-tags [data-anchor="person"]')].map((c) => "@" + c.getAttribute("data-label"))]; setIntake({ sid: box.getAttribute("data-sid"), title: box.getAttribute("data-title") || "", peek, cur }); };
   const makeTagChip = (name) => { const span = document.createElement("span"); span.setAttribute("data-anchor", "tag"); span.setAttribute("data-id", uid()); span.setAttribute("data-label", name); span.className = "amark amark-tag"; const [bg, fg] = colorOf(name); span.style.setProperty("--lblbg", bg); span.style.setProperty("--lblfg", fg); span.textContent = name; return span; };
   const applyIntake = (title, tags) => {
     const sc = ed.current?.querySelector(`.scrap[data-sid="${intake?.sid}"]`); setIntake(null); if (!sc) return;
     if (title.trim()) sc.setAttribute("data-title", title.trim());
-    if (tags.length) { const ppl = [...sc.querySelectorAll(':scope > .scrap-tags [data-anchor="person"]')].map((c) => (c.getAttribute("data-kind") === "real" ? "@" : "@@") + c.getAttribute("data-label")); setScrapTags(sc, [...tags.map((t) => "#" + t), ...ppl].join(" ")); }
-    if (tags.length && lastFoldRef.current === intake?.sid) setFoldTag(tags[0]);
+    if (tags.length || sc.querySelector(":scope > .scrap-tags")) { const kindOf = (n) => { const p = (people || []).find((x) => x.name === n); const chip = [...sc.querySelectorAll(':scope > .scrap-tags [data-anchor="person"]')].find((c) => c.getAttribute("data-label") === n); const k = chip?.getAttribute("data-kind") || p?.kind || "real"; return k === "real" ? "@" : "@@"; }; setScrapTags(sc, tags.map((t) => (t[0] === "@" ? kindOf(t.slice(1)) + t.slice(1) : "#" + t)).join(" ")); }
+    if (tags.length && lastFoldRef.current === intake?.sid) { const ft = tags.find((t) => t[0] !== "@"); if (ft) setFoldTag(ft); }
     onInput(); scan(); flash(tags.length ? "제목·태그 달았어요" : "제목 바꿨어요");
   };
   // 폰 공유 → MMM: 주소에 실려 온 글을 오늘 맨 아래 스크랩으로 (동기화 한 번 맞춘 뒤)
@@ -5949,7 +5971,7 @@ export default function MemoApp() {
         </div><div className="tidy-sub" style={{ marginTop: 8 }}>칸 안에선 Tab = 다음 칸, Enter = 칸 안 줄바꿈</div></div>
         <div className="pefoot"><button className="gbtn" onClick={() => setTableMenu(false)}>닫기</button></div>
       </div></div>}
-      {intake && <IntakeBar key={intake.sid} data={intake} tags={tagList.slice().sort((a, b) => b[1] - a[1]).slice(0, 12).map(([l]) => l)} onOk={applyIntake} onSkip={() => setIntake(null)} />}
+      {intake && <IntakeBar key={intake.sid} data={intake} tags={[...tagList.slice().sort((a, b) => b[1] - a[1]).slice(0, 10).map(([l]) => l), ...(() => { const c = {}; index.forEach((a) => { if (a.type === "person") c[a.label] = (c[a.label] || 0) + 1; }); return Object.entries(c).filter(([n]) => { const p = (people || []).find((x) => x.name === n); return !p || visTab(p.vis); }).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([n]) => "@" + n); })()]} onOk={applyIntake} onSkip={() => setIntake(null)} />}
       {schedAsk && <SchedPick data={schedAsk} onOk={insertSched} onCancel={() => setSchedAsk(null)} />}
       {yearEgg && <YearEgg year={yearEgg} onDone={() => { try { localStorage.setItem("mmm:yearEgg", yearEgg); } catch {} setYearEgg(null); }} />}
       {threadPick && <ThreadPick data={threadPick} onOk={confirmThread} onCancel={() => setThreadPick(null)} />}
@@ -6457,13 +6479,13 @@ function TablePick({ onOk, onCancel }) {
 function IntakeBar({ data, tags, onOk, onSkip }) {
   const [t, setT] = useState(data.title); const [sel, setSel] = useState(data.cur || []); const [extra, setExtra] = useState("");
   const all = [...sel.filter((x) => !tags.includes(x)), ...tags];
-  const add = () => { const v = extra.trim().replace(/^#/, "").replace(/\s+/g, "_"); if (v && !sel.includes(v)) setSel([...sel, v]); setExtra(""); };
+  const add = () => { const raw = extra.trim(); const v = raw[0] === "@" ? "@" + raw.slice(1).replace(/^@/, "").replace(/\s+/g, "_") : raw.replace(/^#/, "").replace(/\s+/g, "_"); if (v && !sel.includes(v)) setSel([...sel, v]); setExtra(""); };
   return (
     <div className="intake">
       <div className="intake-h">📥 들어온 스크랩 — 태그·제목? <span className="intake-k">안 해도 그대로 들어가 있어요</span></div>
       {data.peek && <div className="intake-k" style={{ margin: "-2px 0 6px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>「{data.peek}…」</div>}
       <input className="pein" value={t} onChange={(e) => setT(e.target.value)} placeholder="제목 (접었을 때 보이는 줄)" />
-      <div className="intake-tags">{all.map((x) => <button key={x} className={"chipbtn" + (sel.includes(x) ? " on" : "")} onClick={() => setSel(sel.includes(x) ? sel.filter((y) => y !== x) : [...sel, x])}>#{x}</button>)}
+      <div className="intake-tags">{all.map((x) => <button key={x} className={"chipbtn" + (sel.includes(x) ? " on" : "") + (x[0] === "@" ? " intake-p" : "")} onClick={() => setSel(sel.includes(x) ? sel.filter((y) => y !== x) : [...sel, x])}>{x[0] === "@" ? x : "#" + x}</button>)}
         <input className="pein intake-new" value={extra} onChange={(e) => setExtra(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); add(); } }} onBlur={add} placeholder="+ 새 태그" /></div>
       <div className="intake-f"><button className="gbtn" onClick={onSkip}>건너뛰기</button><button className="gbtn primary" onClick={() => onOk(t, sel)}>달기</button></div>
     </div>
@@ -8624,6 +8646,7 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 @keyframes yeggIn{ from{ opacity:0; } }
 @keyframes yeggPop{ from{ transform:scale(.6); opacity:0; } }
 @media (prefers-reduced-motion: reduce){ .yegg, .yegg-card{ animation:none; } }
+.intake-p{ color:#2F5A8A; }
 .cpick{ display:flex; flex-direction:column; gap:4px; width:100%; }
 .cpick-h, .cpick-row{ display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
 .cpick-row{ max-height:28vh; overflow-y:auto; }
@@ -8647,7 +8670,7 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .calsch.span{ background:color-mix(in srgb, var(--accent) 32%, transparent); }
 .calsch.done{ text-decoration:line-through; opacity:0.55; }
 .calsch.more{ background:none; color:var(--muted); }
-.intake{ position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom, 0px) + 14px); transform:translateX(-50%); z-index:70; width:min(560px, 94vw); background:var(--paper); border:1px solid var(--line); border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,0.25); padding:10px 12px; display:flex; flex-direction:column; gap:6px; }
+.intake{ position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom, 0px) + 14px + var(--kb, 0px)); max-height:calc(100vh - var(--kb, 0px) - 30px); overflow-y:auto; transform:translateX(-50%); z-index:70; width:min(560px, 94vw); background:var(--paper); border:1px solid var(--line); border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,0.25); padding:10px 12px; display:flex; flex-direction:column; gap:6px; }
 .intake-h{ font-size:13px; font-weight:600; }
 .intake-k{ font-weight:400; font-size:11px; color:var(--muted); margin-left:4px; }
 .intake-tags{ display:flex; flex-wrap:wrap; gap:4px; align-items:center; max-height:96px; overflow:auto; }
