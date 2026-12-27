@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.45.2"; // 업데이트마다 올림
-const BUILD = "2026-12-25"; // 빌드 날짜 (VERSION과 같이 올림)
+const VERSION = "0.46.0"; // 업데이트마다 올림
+const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
 const K = { html: "memo:html:v3", people: "memo:people:v3", prefs: "memo:prefs:v3", blockmeta: "memo:blockmeta:v3", tagmeta: "memo:tagmeta:v3", moodmeta: "memo:moodmeta:v3", bookmarkmeta: "memo:bookmarkmeta:v3", hlmeta: "memo:hlmeta:v3", linkgraph: "memo:linkgraph:v3", templates: "memo:templates:v3", snaps: "memo:snaps:v3", archives: "memo:archives:v1" };
@@ -942,6 +942,7 @@ export default function MemoApp() {
     const last = lastDayRef.current;
     lastDayRef.current = today;
     if (last && last !== today) { put(K.prefs, JSON.stringify({ palette, dark, split, splitLocked, mobileSplit, toolsOpen, dateBoundary, hlNames, lineTime, lastBackup, stamps, lastDay: today, carryMode, lastCarry: lastCarryRef.current })); }
+    if (last && last !== today && last.slice(0, 4) !== today.slice(0, 4)) { try { if (localStorage.getItem("mmm:yearEgg") !== today.slice(0, 4)) setYearEgg(today.slice(0, 4)); } catch {} }
     if (!dateBoundaryRef.current || !ed.current) return;
     if (!last || last === today) return;
     if (ed.current.querySelector(`.daybreak[data-date="${today}"]`)) return;
@@ -951,6 +952,8 @@ export default function MemoApp() {
     // 커서가 맨 끝에 있었으면 선 아래로 데려감
     const sel = window.getSelection(); let atEnd = false;
     if (sel && sel.rangeCount && ed.current.contains(sel.anchorNode)) { const r = document.createRange(); r.selectNodeContents(ed.current); r.setStart(sel.anchorNode, sel.anchorOffset); atEnd = !r.toString().replace(/[\s\u200B]/g, ""); }
+    // 끝에 쌓인 빈 줄은 걷고 선을 바로 붙임
+    { const root = ed.current; const blank = (x) => x && ((x.nodeType === 3 && !x.nodeValue.replace(/[\s\u200B]/g, "")) || (x.nodeType === 1 && x.tagName === "BR") || (x.nodeType === 1 && /^(DIV|P)$/.test(x.tagName) && !x.className && !(x.textContent || "").replace(/[\s\u200B]/g, "") && !x.querySelector("[data-anchor],img,hr,table,.scrap"))); while (root.lastChild && blank(root.lastChild)) root.lastChild.remove(); }
     ed.current.appendChild(div);
     const br = document.createElement("br"); ed.current.appendChild(br);
     if (atEnd) { const r = document.createRange(); r.setStartBefore(br); r.collapse(true); sel.removeAllRanges(); sel.addRange(r); savedSel.current = r.cloneRange(); }
@@ -964,8 +967,23 @@ export default function MemoApp() {
     const blankText = (x) => x && x.nodeType === 3 && !x.nodeValue.replace(/[\s\u200B]/g, "");
     let last = root.lastChild; while (blankText(last) && last.previousSibling) last = last.previousSibling;
     if (blockish(last) && !isBR(last.nextSibling)) last.after(document.createElement("br"));
+    if (blockish(last) && isBR(last.nextSibling) && !last.nextSibling.nextSibling) last.nextSibling.after(document.createTextNode("\u200B"));
     // 덩어리끼리 바로 붙어 있으면 사이에 빈 줄 (접기 상자 → 접기 상자)
     [...root.children].forEach((c) => { if ((c.classList?.contains("scrap") || c.getAttribute("data-anchor") === "block") && blockish(c.nextElementSibling) && c.nextSibling === c.nextElementSibling) c.after(document.createElement("br")); });
+  };
+  // 비상 탈출: 문서 맨 끝, 어떤 덩어리(접기·구간 접기·블럭·표·필터) 밖의 빈 줄에 커서
+  const goEnd = () => {
+    const root = ed.current; if (!root) return;
+    if (viewMode !== "flow") setViewMode("flow");
+    const blank = (x) => x && ((x.nodeType === 3 && !x.nodeValue.replace(/[\s\u200B]/g, "")) || (x.nodeType === 1 && x.tagName === "BR"));
+    let last = root.lastChild; while (last && blank(last) && last.previousSibling && blank(last.previousSibling)) last = last.previousSibling;
+    // 맨 끝이 빈 줄(BR + 빈 글자)이 아니면 새로 하나
+    let tail = root.lastChild;
+    const endsClean = tail && tail.nodeType === 3 && tail.previousSibling?.nodeType === 1 && tail.previousSibling.tagName === "BR" && !tail.nodeValue.replace(/[\s\u200B]/g, "");
+    if (!endsClean) { const lc = root.lastChild; const needBr = !(lc && lc.nodeType === 1 && lc.tagName === "BR"); if (needBr) root.appendChild(document.createElement("br")); tail = document.createTextNode("\u200B"); root.appendChild(tail); }
+    root.focus({ preventScroll: true }); const r = document.createRange(); r.setStart(tail, tail.nodeValue.length); r.collapse(true); const sl = window.getSelection(); sl.removeAllRanges(); sl.addRange(r); savedSel.current = r.cloneRange();
+    root.scrollTop = root.scrollHeight; setTimeout(() => { root.scrollTop = root.scrollHeight; }, 60);
+    flash("맨 끝 빈 줄로 왔어요");
   };
   // 마지막으로 쓴 곳 기억 (새로고침해도 남게)
   const lastEditTimer = useRef(null);
@@ -1011,7 +1029,7 @@ export default function MemoApp() {
   const openTagExport = (tags) => { setDigestTags(tags); setDigestKey((k) => k + 1); setDigestTab("tagx"); setShowDigest(true); };
   const [viewMode, setViewMode0] = useState(() => { try { return localStorage.getItem("mmm:viewMode") || "flow"; } catch { return "flow"; } });
   const setViewMode = (v) => { setViewMode0(v); try { localStorage.setItem("mmm:viewMode", v); } catch {} };
-  const [threadPick, setThreadPick] = useState(null);
+  const [threadPick, setThreadPick] = useState(null); const [yearEgg, setYearEgg] = useState(null);
   const confirmThread = (picked) => { const tp = threadPick; setThreadPick(null); if (!tp) return; const tw = joinThread(tp.tw, picked); if (tp.at) { const s1 = window.getSelection(); s1.removeAllRanges(); s1.addRange(tp.at); savedSel.current = tp.at; } const box = buildTweetScrap(tw); insertNodeAtCaret(box, false); const br = document.createElement("br"); box.after(br); onInput(); flash(picked.length > 1 ? `타래 ${picked.length}개를 스크랩 하나로` : "글 하나만 스크랩으로"); openIntake(box); };
   const [capTab, setCapTab] = useState(""); const [, setTick] = useState(0); const [snsOpen, setSnsOpen] = useState(false);
   const [capOn, setCapOn0] = useState(() => { try { return localStorage.getItem("mmm:capOn") === "1"; } catch { return false; } });
@@ -5026,6 +5044,7 @@ export default function MemoApp() {
   };
   const ensureFoldHandles = () => {
     if (!ed.current) return;
+    { let py = ""; ed.current.querySelectorAll(".daybreak").forEach((d) => { const dt = d.getAttribute("data-date") || ""; const y = dt.slice(0, 4); const isY = !!y && ((py && py !== y) || dt.slice(4) === "0101"); if (isY) { if (!d.classList.contains("yearbreak")) d.classList.add("yearbreak"); if (d.getAttribute("data-y") !== y) d.setAttribute("data-y", y); } else if (d.classList.contains("yearbreak")) d.classList.remove("yearbreak"); if (y) py = y; }); }
     ed.current.querySelectorAll(".scrap").forEach((sc) => { const nt = sc.querySelector(":scope > .scrap-note"); const has = !!(nt && (nt.textContent || "").trim()); if (has) { if (sc.getAttribute("data-cm") !== "1") sc.setAttribute("data-cm", "1"); } else if (sc.hasAttribute("data-cm")) sc.removeAttribute("data-cm"); if (nt && !(nt.textContent || "").trim() && !nt.contains(document.activeElement) && document.activeElement !== nt) nt.remove(); });
     wrapScrapTags(); freezeMoved();
     ed.current.querySelectorAll('[data-anchor="block"]').forEach((blk) => {
@@ -5482,7 +5501,7 @@ export default function MemoApp() {
             <span className="foot-jumps">
               <button className="foot-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => { if (ed.current) ed.current.scrollTop = 0; }} title="맨 위로">⤒</button>
               <button className="foot-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => jumpLastEdit()} title="마지막으로 쓴 곳으로">✎ 쓰던 곳</button>
-              <button className="foot-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => { if (ed.current) ed.current.scrollTop = ed.current.scrollHeight; }} title="맨 아래로">⤓</button>
+              <button className="foot-btn foot-end" onMouseDown={(e) => e.preventDefault()} onClick={goEnd} title="맨 끝 빈 줄로 (접기·블럭 밖) · 거기서 바로 쓰기">↧ 끝에 쓰기</button>
             </span>
           </div>
         </div>
@@ -5932,6 +5951,7 @@ export default function MemoApp() {
       </div></div>}
       {intake && <IntakeBar key={intake.sid} data={intake} tags={tagList.slice().sort((a, b) => b[1] - a[1]).slice(0, 12).map(([l]) => l)} onOk={applyIntake} onSkip={() => setIntake(null)} />}
       {schedAsk && <SchedPick data={schedAsk} onOk={insertSched} onCancel={() => setSchedAsk(null)} />}
+      {yearEgg && <YearEgg year={yearEgg} onDone={() => { try { localStorage.setItem("mmm:yearEgg", yearEgg); } catch {} setYearEgg(null); }} />}
       {threadPick && <ThreadPick data={threadPick} onOk={confirmThread} onCancel={() => setThreadPick(null)} />}
       {scrapMenu && <ScrapMenu data={scrapMenu} onAct={(a, v) => scrapAct(scrapMenu.sid, a, v)} onCancel={() => setScrapMenu(null)} />}
       {titlePick && <TitlePick data={titlePick} onPick={(ch) => applyTitle(titlePick.id, ch)} onCancel={() => setTitlePick(null)} />}
@@ -6487,6 +6507,16 @@ function ChipPicker({ items, selected = [], onToggle, onClear, label = "필터",
     {open && <>
       <div className="cpick-row"><input className="pein cpick-q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="찾기" aria-label={label + " 찾기"} />{shown.map((it) => chip(it, false))}{!ql && rest.length > top && <button className="chipbtn" onClick={() => setMore(!more)}>{more ? "줄이기 ▴" : `전체 ${rest.length}개 ▾`}</button>}{ql && !rest.length && <span className="cpick-k">없어요</span>}</div>
     </>}
+  </div>;
+}
+function YearEgg({ year, onDone }) {
+  const still = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const C = ["#FFF176", "#A7E8F0", "#C5E886", "#F3B0D4", "#FFCFA8"];
+  const bits = useMemo(() => Array.from({ length: still ? 0 : 70 }, (_, i) => ({ l: Math.random() * 100, d: Math.random() * 2.2, t: 2.6 + Math.random() * 2.2, s: 8 + Math.random() * 12, r: Math.random() * 360, c: C[i % 5] })), []); // eslint-disable-line
+  useEffect(() => { const t = setTimeout(onDone, still ? 6000 : 7500); return () => clearTimeout(t); }, []); // eslint-disable-line
+  return <div className="yegg" onClick={onDone} role="dialog" aria-label={`${year}년`}>
+    {bits.map((b, i) => <span key={i} className="yegg-b" style={{ left: b.l + "%", width: b.s, height: b.s * 0.82, background: b.c, animationDelay: b.d + "s", animationDuration: b.t + "s", transform: `rotate(${b.r}deg)` }} />)}
+    <div className="yegg-card"><div className="yegg-y">{year}</div><div className="yegg-t">한 판 더 지저분하게.</div><div className="yegg-s">Mess now, meaning later.</div></div>
   </div>;
 }
 function ThreadPick({ data, onOk, onCancel }) {
@@ -8581,6 +8611,19 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .digest .vtab{ white-space:nowrap; flex:0 0 auto; }
 .tgx-gh{ border:none; background:none; font:inherit; font-weight:600; color:var(--ink); cursor:pointer; padding:0; text-align:left; }
 .tgx-pick{ margin-bottom:6px; }
+.foot-end{ font-weight:600; }
+.daybreak.yearbreak{ padding-top:22px; position:relative; }
+.daybreak.yearbreak::before{ content:attr(data-y); position:absolute; left:0; right:0; top:-2px; text-align:center; font-size:20px; font-weight:700; letter-spacing:6px; background:linear-gradient(90deg,#E6C200,#38B8C8,#7CB342,#D45C9E,#F08A3C); -webkit-background-clip:text; background-clip:text; color:transparent; }
+.yegg{ position:fixed; inset:0; z-index:200; overflow:hidden; background:color-mix(in srgb, var(--paper) 55%, transparent); display:flex; align-items:center; justify-content:center; cursor:pointer; animation:yeggIn .4s ease-out; }
+.yegg-b{ position:absolute; top:-30px; border-radius:3px; animation-name:yeggFall; animation-timing-function:cubic-bezier(.3,.1,.6,1); animation-fill-mode:forwards; opacity:.95; }
+.yegg-card{ background:var(--paper); border:1px solid var(--line); border-radius:14px; padding:22px 34px; text-align:center; box-shadow:0 12px 40px rgba(0,0,0,.18); animation:yeggPop .7s cubic-bezier(.2,1.4,.4,1) .3s both; }
+.yegg-y{ font-size:56px; font-weight:800; letter-spacing:4px; line-height:1.1; background:linear-gradient(90deg,#E6C200,#38B8C8,#7CB342,#D45C9E,#F08A3C); -webkit-background-clip:text; background-clip:text; color:transparent; }
+.yegg-t{ font-size:16px; margin-top:6px; color:var(--ink); }
+.yegg-s{ font-size:12px; margin-top:4px; color:var(--muted); font-style:italic; }
+@keyframes yeggFall{ to{ transform:translateY(110vh) rotate(540deg); } }
+@keyframes yeggIn{ from{ opacity:0; } }
+@keyframes yeggPop{ from{ transform:scale(.6); opacity:0; } }
+@media (prefers-reduced-motion: reduce){ .yegg, .yegg-card{ animation:none; } }
 .cpick{ display:flex; flex-direction:column; gap:4px; width:100%; }
 .cpick-h, .cpick-row{ display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
 .cpick-row{ max-height:28vh; overflow-y:auto; }
