@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.48.1"; // 업데이트마다 올림
+const VERSION = "0.48.2"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -3802,7 +3802,16 @@ export default function MemoApp() {
   // 폰 키보드 높이만큼 떠 있는 창(스크랩 태그 창 등)을 위로
   useEffect(() => { const vv = window.visualViewport; if (!vv) return; const f = () => { const off = Math.max(0, window.innerHeight - vv.height - vv.offsetTop); document.documentElement.style.setProperty("--kb", off + "px"); }; f(); vv.addEventListener("resize", f); vv.addEventListener("scroll", f); return () => { vv.removeEventListener("resize", f); vv.removeEventListener("scroll", f); }; }, []);
   useEffect(() => { const f = () => { touchedRef.current = true; }; window.addEventListener("pointerdown", f, true); window.addEventListener("keydown", f, true); window.addEventListener("wheel", f, true); return () => { window.removeEventListener("pointerdown", f, true); window.removeEventListener("keydown", f, true); window.removeEventListener("wheel", f, true); }; }, []);
-  useEffect(() => { if (!ready || openedAt.current) return; openedAt.current = true; const ts = [700, 2200, 4500].map((ms) => setTimeout(() => { if (ms > 700 && touchedRef.current) return; try { jumpLastEdit(true); } catch {} }, ms)); return () => ts.forEach(clearTimeout); }, [ready]); // eslint-disable-line
+  // 열 때 엉뚱한 곳이 잠깐 보였다가 튀지 않게: 자리 잡을 때까지 본문을 가려 두고, 다 잡히면 보여줌
+  useEffect(() => { try { if ("scrollRestoration" in history) history.scrollRestoration = "manual"; } catch {} if (ed.current && !openedAt.current) ed.current.style.visibility = "hidden"; }, []); // eslint-disable-line
+  useEffect(() => {
+    if (!ready || openedAt.current) return; openedAt.current = true;
+    const show = () => { if (ed.current) ed.current.style.visibility = ""; };
+    const go = () => { if (touchedRef.current) return; try { jumpLastEdit(true); } catch {} };
+    requestAnimationFrame(go);
+    const ts = [setTimeout(go, 450), setTimeout(go, 1000), setTimeout(show, 1100), setTimeout(() => { if (!touchedRef.current) go(); }, 2600), setTimeout(show, 3000)];
+    return () => { ts.forEach(clearTimeout); show(); };
+  }, [ready]); // eslint-disable-line
   // 구획 왼쪽 띠: 선 아래 구간을 한 덩어리로 (화면에만 그림, 글에는 안 들어감)
   const bandsRef = useRef(null); const bandsRaf = useRef(0);
   // 구획 표시: off | band(태그색 띠) | shade(번갈아 바탕) | both
@@ -5577,7 +5586,7 @@ export default function MemoApp() {
             <button className="pinbar-h" onClick={() => setPinOpen(!pinOpen)} aria-expanded={pinOpen}>📌 고정 {pins.length}개 <span className="pinbar-t">{pinOpen ? "접기 ▴" : pins.map((p) => p.name).join(" · ") + " ▾"}</span></button>
             {pinOpen && <div className="pinbar-l">{pins.map((p) => <div key={p.i} className="pincard"><button className="pincard-h" onClick={() => { const h = pinEls.current[p.i]; if (h?.isConnected) jumpNode(h); }} title="그 자리로 가서 고치기"><b>{p.name}</b>{p.time && <span className="pincard-m">{p.time.slice(5, 16)}</span>}{p.tags.map((t) => <span key={t} className="pincard-m">#{t}</span>)}<span className="pincard-go">↘</span></button>{p.body && <div className="pincard-b">{p.body.split("\n").slice(0, 6).map((ln, k) => <div key={k}>{ln || "\u00a0"}</div>)}</div>}</div>)}</div>}
           </div>}
-          {viewMode !== "flow" && ready && <SectionView hlMeta={hlMeta} foldWrap={foldWrap} ed={ed} mode={viewMode} onMode={setViewMode} onEdited={() => { onInput(); }} onGo={(n) => { setViewMode("flow"); setTimeout(() => { if (n?.isConnected) jumpNode(n); }, 80); }} />}
+          {viewMode !== "flow" && ready && <SectionView viewOnly={viewOnly} hlMeta={hlMeta} foldWrap={foldWrap} ed={ed} mode={viewMode} onMode={setViewMode} onEdited={() => { onInput(); }} onGo={(n) => { setViewMode("flow"); setTimeout(() => { if (n?.isConnected) jumpNode(n); }, 80); }} />}
           <div ref={bandsRef} className="secbands" aria-hidden="true" style={viewMode !== "flow" ? { display: "none" } : null} />
           <div ref={ed} className={"editor" + (viewOnly ? " view-only" : "") + (viewMode !== "flow" ? " ed-away" : "")} contentEditable={!viewOnly} suppressContentEditableWarning
             onInput={onInput} onKeyDown={onEditorKeyDown} onBeforeInput={onBeforeInput} onKeyUp={rememberSel} onMouseUp={rememberSel} onClick={onEditorClick} onPaste={onPaste} onCopy={(e) => onCopyCut(e, false)} onCut={(e) => onCopyCut(e, true)} onScroll={onEditorScroll}
@@ -7739,7 +7748,7 @@ function SvBody({ html, ...rest }) {
   return <div ref={ref} {...rest} />;
 }
 // 보기 전용 화면: 구획을 카드 / 목록으로 (글은 그대로, 누르면 흐름 보기 그 자리로)
-function SectionView({ ed, mode, onGo, onMode, onEdited, hlMeta, foldWrap }) {
+function SectionView({ ed, mode, onGo, onMode, onEdited, hlMeta, foldWrap, viewOnly }) {
   const [open, setOpen] = useState(() => new Set());
   const LS = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
   const [asc, setAsc0] = useState(() => LS("mmm:svAsc", false)); const setAsc = (v) => { setAsc0(v); try { localStorage.setItem("mmm:svAsc", JSON.stringify(v)); } catch {} };
@@ -7794,21 +7803,22 @@ function SectionView({ ed, mode, onGo, onMode, onEdited, hlMeta, foldWrap }) {
   };
   // 칸 자체에 커서가 걸리면(글자 사이가 아니라) 폰에서 입력이 안 먹음 → 가까운 글자 끝으로
   const fixCaret = (el) => { setTimeout(() => { const sl = window.getSelection(); if (!sl?.rangeCount || !el?.isConnected || !sl.isCollapsed) return; const n = sl.anchorNode; if (n !== el) return; const o = sl.anchorOffset; let t = null; for (let i = Math.min(o, el.childNodes.length) - 1; i >= 0; i--) { const c = el.childNodes[i]; if (c.nodeType === 3) { t = c; break; } if (c.nodeType === 1 && c.tagName === "BR") break; } const r = document.createRange(); if (t) { r.setStart(t, t.nodeValue.length); } else { const tn = document.createTextNode("\u200b"); const ref = el.childNodes[o] || null; el.insertBefore(tn, ref); r.setStart(tn, 1); } r.collapse(true); sl.removeAllRanges(); sl.addRange(r); }, 0); };
-  const bodyProps = (sc, full) => ({ className: "sv-body" + (full ? " full" : "") + (sc.editable ? " sv-edit" : ""), contentEditable: sc.editable, suppressContentEditableWarning: true, spellCheck: false, html: sc.html, onBlur: (e) => commit(sc, e.currentTarget), onPointerUp: (e) => fixCaret(e.currentTarget), onFocus: (e) => setTimeout(() => fixCaret(e.target), 0), onKeyDown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); document.execCommand("insertLineBreak"); } }, title: sc.editable ? "여기서 바로 고쳐도 돼요 (밖을 누르면 반영)" : "접힌 구획 안이라 흐름 보기에서 고쳐요" });
+  const bodyProps = (sc, full) => ({ className: "sv-body" + (full ? " full" : "") + (sc.editable && !viewOnly ? " sv-edit" : ""), contentEditable: !!sc.editable && !viewOnly, inputMode: viewOnly ? "none" : undefined, suppressContentEditableWarning: true, spellCheck: false, html: sc.html, onBlur: (e) => commit(sc, e.currentTarget), onPointerUp: (e) => fixCaret(e.currentTarget), onFocus: (e) => setTimeout(() => fixCaret(e.target), 0), onKeyDown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); document.execCommand("insertLineBreak"); } }, title: sc.editable ? "여기서 바로 고쳐도 돼요 (밖을 누르면 반영)" : "접힌 구획 안이라 흐름 보기에서 고쳐요" });
   let lastDay = null;
   return (
     <div className={"secview svm-" + mode}>
-      <div className="sv-bar"><b>{mode === "cards" ? "카드 보기" : "목록 보기"}</b><span className="sv-k">구획 {vis.length}{vis.length !== secs.length ? ` / ${secs.length}` : ""}개 · 바로 고쳐도 돼요</span><span style={{ flex: 1 }} />
+      <div className="sv-bar"><b>{mode === "cards" ? "카드 보기" : "목록 보기"}</b><span className="sv-k">구획 {vis.length}{vis.length !== secs.length ? ` / ${secs.length}` : ""}개{viewOnly ? " · 👁 보기 전용" : " · 바로 고쳐도 돼요"}</span><span style={{ flex: 1 }} />
         <button className="gbtn" onClick={() => setAsc(!asc)} title="날짜 순서">{asc ? "↑ 오래된 먼저" : "↓ 최신 먼저"}</button>
         <button className={"gbtn" + (nFilter ? " primary" : "")} onClick={() => setFOpen(!fOpen)} aria-expanded={fOpen}>필터{nFilter ? ` ${nFilter}` : ""} {fOpen ? "▴" : "▾"}</button>
         <button className="gbtn" onClick={() => onMode(mode === "cards" ? "list" : "cards")}>{mode === "cards" ? "☰ 목록" : "▦ 카드"}</button><button className="gbtn primary" onClick={() => { document.activeElement?.blur?.(); onMode("flow"); }}>✕ 흐름으로</button>
         {fOpen && <div className="sv-filter">
           <div className="sv-frow"><span className="digest-fl">날짜</span>{[["all", "전체"], ["today", "오늘"], ["7", "7일"], ["30", "30일"], ["custom", "직접"]].map(([k, l]) => <button key={k} className={"chipbtn" + (fRange === k ? " on" : "")} onClick={() => setFRange(k)}>{l}</button>)}{fRange === "custom" && <><input type="date" className="pein sv-date" value={fFrom} onChange={(e) => setFFrom(e.target.value)} aria-label="시작 날짜" /><span>~</span><input type="date" className="pein sv-date" value={fTo} onChange={(e) => setFTo(e.target.value)} aria-label="끝 날짜" /></>}</div>
           <div className="sv-frow"><span className="digest-fl">태그·사람</span><input className="pein sv-q" value={fQ} onChange={(e) => setFQ(e.target.value)} placeholder="태그·사람 찾기" aria-label="태그·사람 찾기" />{fSel.map((t) => <button key={"s" + t} className="chipbtn on" onClick={() => setFSel(fSel.filter((x) => x !== t))} title="빼기">{t[0] === "@" ? t : "#" + t} ✕</button>)}</div>
-          <div className="sv-frow sv-keys">{(() => { const q = fQ.trim().toLowerCase().replace(/^[#@]/, ""); const pool = keys.filter((t) => !fSel.includes(t) && (!q || t.toLowerCase().replace(/^@/, "").includes(q))); return (fMore || q ? pool : pool.slice(0, 8)); })().map((t) => <button key={t} className={"chipbtn" + (fSel.includes(t) ? " on" : "")} aria-pressed={fSel.includes(t)} onClick={() => setFSel(fSel.includes(t) ? fSel.filter((x) => x !== t) : [...fSel, t])}>{t[0] === "@" ? t : "#" + t} <small>{cnt[t]}</small></button>)}{!fQ.trim() && keys.length > 8 && <button className="chipbtn" onClick={() => setFMore(!fMore)}>{fMore ? "접기 ▴" : `전체 ${keys.length}개 ▾`}</button>}</div>
-          <div className="sv-frow">{fSel.length > 1 && <button className="chipbtn on" onClick={() => setFAll(!fAll)}>{fAll ? "모두 붙은 것" : "하나라도 붙은 것"}</button>}{nFilter > 0 && <button className="gbtn" onClick={() => { setFSel([]); setFRange("all"); }}>필터 해제</button>}</div>
+          <div className={"sv-frow sv-keys" + (fMore ? " more" : "")}>{(() => { const q = fQ.trim().toLowerCase().replace(/^[#@]/, ""); const pool = keys.filter((t) => !fSel.includes(t) && (!q || t.toLowerCase().replace(/^@/, "").includes(q))); return (fMore || q ? pool : pool.slice(0, 12)); })().map((t) => <button key={t} className={"chipbtn" + (fSel.includes(t) ? " on" : "")} aria-pressed={fSel.includes(t)} onClick={() => setFSel(fSel.includes(t) ? fSel.filter((x) => x !== t) : [...fSel, t])}>{t[0] === "@" ? t : "#" + t} <small>{cnt[t]}</small></button>)}{!fQ.trim() && keys.length > 12 && <button className="chipbtn" onClick={() => setFMore(!fMore)}>{fMore ? "접기 ▴" : `전체 ${keys.length}개 ▾`}</button>}</div>
+          <div className="sv-frow">{fSel.length > 1 && <button className="chipbtn on" onClick={() => setFAll(!fAll)}>{fAll ? "모두 붙은 것" : "하나라도 붙은 것"}</button>}{nFilter > 0 && <button className="gbtn" onClick={() => { setFSel([]); setFRange("all"); }}>필터 해제</button>}<button className="gbtn primary" style={{ marginLeft: "auto" }} onClick={() => setFOpen(false)}>✓ 접기</button></div>
         </div>}
-        {pick.size > 0 ? <div className="sv-exp-bar"><b>{picked.length}개 고름</b><button className="gbtn primary" onClick={doCopy}>{copied ? "복사됨" : "⧉ 복사"}</button><button className="gbtn" onClick={() => saveFile(`MMM_구획_${today}.${fmt === "txt" ? "txt" : "md"}`, expText())}>⤓ .{fmt === "txt" ? "txt" : "md"}</button><span className="fmtpick">{[["md", "마크다운"], ["txt", "일반 글"]].map(([k, l]) => <button key={k} className={"chipbtn" + (fmt === k ? " on" : "")} onClick={() => setFmt(k)}>{l}</button>)}</span><button className="gbtn" onClick={() => setPick(new Set(ordered.map((x) => x.i)))}>보이는 것 전부</button><button className="gbtn" onClick={() => setPick(new Set())}>해제</button></div> : <div className="sv-exp-bar sv-hint">☐를 눌러 고르면 골라서 복사·내보내기</div>}
+        {!fOpen && nFilter > 0 && <div className="sv-fsum">{fRange !== "all" && <button className="chipbtn on" onClick={() => setFRange("all")} title="빼기">{({ today: "오늘", "7": "7일", "30": "30일", custom: "직접" })[fRange] || fRange} ✕</button>}{fSel.map((t) => <button key={"q" + t} className="chipbtn on" onClick={() => setFSel(fSel.filter((x) => x !== t))} title="빼기">{t[0] === "@" ? t : "#" + t} ✕</button>)}</div>}
+        {pick.size > 0 ? <div className="sv-exp-bar"><b>{picked.length}개 고름</b><button className="gbtn primary" onClick={doCopy}>{copied ? "복사됨" : "⧉ 복사"}</button><button className="gbtn" onClick={() => saveFile(`MMM_구획_${today}.${fmt === "txt" ? "txt" : "md"}`, expText())}>⤓ .{fmt === "txt" ? "txt" : "md"}</button><span className="fmtpick">{[["md", "마크다운"], ["txt", "일반 글"]].map(([k, l]) => <button key={k} className={"chipbtn" + (fmt === k ? " on" : "")} onClick={() => setFmt(k)}>{l}</button>)}</span><button className="gbtn" onClick={() => setPick(new Set(ordered.map((x) => x.i)))}>보이는 것 전부</button><button className="gbtn" onClick={() => setPick(new Set())}>해제</button></div> : (!fOpen && nFilter === 0 && <div className="sv-exp-bar sv-hint">☐를 눌러 고르면 골라서 복사·내보내기</div>)}
       </div>
       <div className={mode === "cards" ? "sv-cards" : "sv-list"} onClick={onViewClick}>
         {ordered.length === 0 && <div style={{ color: "var(--muted)", padding: 20, fontSize: 13 }}>조건에 맞는 구획이 없어요</div>}
@@ -8722,10 +8732,15 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .sv-filter, .sv-exp-bar{ flex-basis:100%; display:flex; flex-direction:column; gap:4px; }
 .sv-exp-bar{ flex-direction:row; flex-wrap:wrap; align-items:center; gap:6px; font-size:12.5px; }
 .sv-hint{ color:var(--muted); font-size:11.5px; }
-.sv-frow{ display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
-.sv-keys{ max-height:26vh; overflow-y:auto; }
+.sv-filter{ min-width:0; max-width:100%; }
+.sv-frow{ min-width:0; max-width:100%; display:flex; flex-wrap:nowrap; gap:4px; align-items:center; overflow-x:auto; scrollbar-width:none; }
+.sv-frow::-webkit-scrollbar{ display:none; }
+.sv-frow > *{ flex:0 0 auto; }
+.sv-keys.more{ flex-wrap:wrap; max-height:18vh; overflow-y:auto; }
+.sv-fsum{ flex-basis:100%; display:flex; gap:4px; overflow-x:auto; scrollbar-width:none; }
+.sv-fsum > *{ flex:0 0 auto; }
 .sv-q{ width:9em; padding:2px 8px; font-size:12.5px; }
-.sv-bar{ max-height:60vh; overflow-y:auto; }
+.sv-bar{ max-height:42vh; overflow-y:auto; }
 .sv-lock{ font-size:11px; color:var(--muted); padding:0 12px 6px; }
 .sv-date{ width:auto; padding:2px 6px; font-size:12px; }
 .sv-hw{ display:flex; align-items:center; }
