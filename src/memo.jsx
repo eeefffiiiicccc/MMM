@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.46.1"; // 업데이트마다 올림
+const VERSION = "0.46.2"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -1623,11 +1623,13 @@ export default function MemoApp() {
         if (edge && sib && sib.nodeType === 1 && /^(DIV|P)$/.test(sib.tagName) && !sib.className && !(sib.textContent || "").replace(/[\s\u200b\u00a0]/g, "") && !sib.querySelector("[data-anchor],img")) { sib.remove(); onInput(); return true; }
       } }
     let cand;
+    // 안 보이는 글자(\u200b·공백)만 있으면 줄 맨 앞/끝으로 침
+    const invis = (t) => !t.replace(/[\s\u00a0\u200b]/g, "");
     if (dir === "back") {
-      if (node.nodeType === 3) cand = off > 0 ? null : node.previousSibling;
+      if (node.nodeType === 3) cand = (off > 0 && !invis(node.nodeValue.slice(0, off))) ? null : node.previousSibling;
       else cand = node.childNodes[off - 1] || null;
     } else {
-      if (node.nodeType === 3) cand = off < node.nodeValue.length ? null : node.nextSibling;
+      if (node.nodeType === 3) cand = (off < node.nodeValue.length && !invis(node.nodeValue.slice(off))) ? null : node.nextSibling;
       else cand = node.childNodes[off] || null;
     }
     // 빈 텍스트노드/nbsp는 건너뜀
@@ -1639,6 +1641,7 @@ export default function MemoApp() {
       let other = dir === "back" ? (node.nodeType === 3 ? (off >= node.nodeValue.length ? node.nextSibling : null) : node.childNodes[off]) : (node.nodeType === 3 ? (off === 0 ? node.previousSibling : null) : node.childNodes[off - 1]);
       const curTxt = node.nodeType === 3 ? node.nodeValue.replace(/[\s\u00a0\u200b]/g, "") : "";
       if (node.nodeType === 3 && curTxt) other = "text";
+      if (node.nodeType === 3 && !curTxt && !other) other = dir === "back" ? node.nextSibling : node.previousSibling;
       while (other && other !== "text" && other.nodeType === 3 && !other.nodeValue.replace(/[\s\u00a0\u200b]/g, "")) other = dir === "back" ? other.nextSibling : other.previousSibling;
       if (other && other !== "text" && other.nodeType === 1 && other.tagName === "BR") {
         other.remove();
