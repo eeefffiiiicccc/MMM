@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.49.1"; // 업데이트마다 올림
+const VERSION = "0.49.2"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -2169,6 +2169,7 @@ export default function MemoApp() {
     for (const u of mvUnits()) { const last = u[u.length - 1]; if (isBlk(last) || (last.nodeType === 1 && last.tagName === "BR")) continue; const nx = last.nextSibling; if (nx && !isBlk(nx)) last.after(document.createElement("br")); }
   };
   const startMove = (nodeA, nodeB) => {
+    if (hoistLines()) onInput();
     const a = topOf(nodeA), b = topOf(nodeB || nodeA); if (!a || !b) { flash("옮길 곳을 못 찾았어요"); return; }
     const us = mvUnits(); let i = mvIdx(us, a), j = mvIdx(us, b); if (i < 0 || j < 0) { flash("옮길 곳을 못 찾았어요"); return; } if (i > j) [i, j] = [j, i];
     document.activeElement?.blur?.(); window.getSelection()?.removeAllRanges();
@@ -2340,9 +2341,24 @@ export default function MemoApp() {
     setTimeout(() => { nhr.scrollIntoView({ block: "center", behavior: "smooth" }); nhr.classList.add("flash"); setTimeout(() => nhr.classList.remove("flash"), 1200); }, 50);
     flash("원본은 두고 사본을 아래로 ✓");
   };
+  // 폰에서 친 줄(DIV) 안에 들어간 선·날짜선을 맨 바깥으로 꺼냄 (구간 계산이 형제 노드 기준이라)
+  const hoistLines = () => {
+    const root = ed.current; if (!root) return 0; let n = 0;
+    root.querySelectorAll("hr.hr-divider, .daybreak").forEach((ln) => {
+      let guard = 0;
+      while (ln.parentNode && ln.parentNode !== root && guard++ < 8) {
+        const par = ln.parentNode; if (!(par.nodeType === 1 && /^(DIV|P|SPAN)$/.test(par.tagName)) || par.closest('.scrap, [data-anchor="block"], table, blockquote') || par.classList.contains("daybreak")) return;
+        const tail = par.cloneNode(false); while (ln.nextSibling) tail.appendChild(ln.nextSibling);
+        par.after(ln); ln.after(tail);
+        const empty = (x) => !x.textContent.replace(/[\s\u200b]/g, "") && !x.querySelector("[data-anchor],img,hr,.scrap,table,.daybreak");
+        if (empty(tail)) tail.remove(); if (empty(par)) par.remove(); n++;
+      }
+    });
+    return n;
+  };
   // 구간 자리 바꾸기: 같은 세기 선끼리 위/아래 한 칸
   const shiftSection = (hrId, dir) => {
-    const root = ed.current; const hr = root?.querySelector(`hr[data-id="${hrId}"]`); if (!hr) return;
+    const root = ed.current; hoistLines(); const hr = root?.querySelector(`hr[data-id="${hrId}"]`); if (!hr) return;
     if (hr.getAttribute("data-folded") === "1") toggleSection(hr);
     const rk = lineRank(hr); const mine = sectionOf(hr);
     if (dir < 0) {
@@ -2352,7 +2368,7 @@ export default function MemoApp() {
       mine.forEach((n) => x.parentNode.insertBefore(n, x));
     } else {
       const nx = mine[mine.length - 1].nextSibling;
-      if (!nx || lineRank(nx) !== rk) { flash("더 아래로는 못 가요"); return; }
+      if (!nx || lineRank(nx) !== rk) { flash(nx && lineRank(nx) > rk ? "더 아래로는 못 가요 (아래에 더 큰 선·날짜선)" : "더 아래로는 못 가요"); return; }
       if (nx.getAttribute("data-folded") === "1") toggleSection(nx);
       sectionOf(nx).forEach((n) => hr.parentNode.insertBefore(n, hr));
     }
@@ -3200,7 +3216,7 @@ export default function MemoApp() {
     const moved = !done && chip.getAttribute("data-moved");
     const due = chip.getAttribute("data-due") || "";
     const kd = chip.getAttribute("data-ck") || ""; const drop = !done && chip.getAttribute("data-dropped") === "1";
-    chip.innerHTML = `<span class="ck-box${kd ? " ck-k-" + kd : ""}">${ckGlyph(kd, done, moved, drop)}</span>${due ? `<span class="ck-due">⏰${due.slice(5)}</span>` : ""}${done && (chip.getAttribute("data-checked") || "").length >= 16 ? `<span class="ck-at">${chip.getAttribute("data-checked").slice(5, 16)}${chip.getAttribute("data-dnote") ? " ✎" : ""}</span>` : ""}${drop && String(moved).length >= 16 ? `<span class="ck-at ck-at-drop">${String(moved).slice(5, 16)}${chip.getAttribute("data-why") ? " ✎" : ""}</span>` : ""}`;
+    chip.innerHTML = `<span class="ck-box${kd ? " ck-k-" + kd : ""}">${ckGlyph(kd, done, moved, drop)}</span>${due ? `<span class="ck-due">⏰${due.slice(5)}</span>` : ""}${done && (chip.getAttribute("data-checked") || "").length >= 16 ? `<span class="ck-at">${chip.getAttribute("data-checked").slice(5, 16)}</span>` : ""}${drop && String(moved).length >= 16 ? `<span class="ck-at ck-at-drop">${String(moved).slice(5, 16)}</span>` : ""}${(() => { const mm = drop ? chip.getAttribute("data-why") : chip.getAttribute("data-dnote"); return mm ? `<span class="ck-memo${drop ? " drop" : ""}">✎ ${esc(mm)}</span>` : ""; })()}`;
     if (drop) chip.setAttribute("title", `폐기 ${moved}${chip.getAttribute("data-why") ? " · " + chip.getAttribute("data-why") : ""} (누르면 되살리기)`); else if (moved) chip.setAttribute("title", "다음 날로 넘김 " + moved); else chip.removeAttribute("title");
     if (done) { const dn = chip.getAttribute("data-dnote"); if (dn) chip.setAttribute("title", `완료 ${(chip.getAttribute("data-checked") || "").slice(0, 16)} · ${dn}`); }
     chip.classList.toggle("ck-drop", !!drop);
@@ -3239,6 +3255,25 @@ export default function MemoApp() {
     frag.appendChild(makeDivider("dashed"));
     const hdr = document.createElement("div"); hdr.textContent = `⟲ ${opt.auto ? "미완 이월" : "당김"} ${ids.length}건 · ${stamp}`; frag.appendChild(hdr);
     let n = 0; const seen = new Set(); const hlAdd = {};
+    const root = ed.current;
+    const isLineHost = (x) => x && x.nodeType === 1 && /^(DIV|P)$/.test(x.tagName) && !x.classList.contains("scrap") && !x.classList.contains("daybreak") && x.getAttribute("data-anchor") !== "block" && !x.querySelector(".scrap,hr,table,.daybreak");
+    const isWall = (x) => x && x.nodeType === 1 && !isLineHost(x) && x.tagName !== "BR" && (/^(HR|TABLE|BLOCKQUOTE|DIV|P|UL|OL|PRE)$/.test(x.tagName) || x.classList.contains("daybreak"));
+    // 체크 줄 묶음 바로 위의 "머리 줄"(예: 식재료 ◷ #쇼핑) — 태그째 따라가게
+    const headerOf = (first) => {
+      let host = first.parentNode !== root && isLineHost(first.parentNode) ? first.parentNode : null; let p = host ? host.previousSibling : first.previousSibling;
+      for (let hop = 0; hop < 60 && p; hop++) {
+        let lineNodes;
+        if (isLineHost(p)) { lineNodes = [p]; p = p.previousSibling; }
+        else if (isWall(p)) return null;
+        else { if (p.nodeType === 1 && p.tagName === "BR") p = p.previousSibling; const ln = []; while (p && !(p.nodeType === 1 && p.tagName === "BR") && !isWall(p) && !isLineHost(p)) { ln.unshift(p); p = p.previousSibling; } lineNodes = ln; }
+        const box = document.createElement("div"); lineNodes.forEach((x) => box.appendChild(x.cloneNode(true)));
+        if (box.querySelector('[data-anchor="check"]')) continue;
+        if (!box.textContent.replace(/[\s\u200b]/g, "")) return null;
+        return box.querySelector('[data-anchor="tag"],[data-anchor="person"]') ? { key: lineNodes[0], box } : null;
+      }
+      return null;
+    };
+    const groups = []; // {kind, hkey, hbox, lines: []}
     ids.forEach((id) => {
       const el = ed.current.querySelector(`[data-anchor="check"][data-id="${id}"]`);
       if (!el || el.getAttribute("data-done") === "1" || el.getAttribute("data-moved")) return;
@@ -3246,6 +3281,9 @@ export default function MemoApp() {
       if (!nodes.length || seen.has(nodes[0])) return; seen.add(nodes[0]);
       const line = document.createElement("div");
       nodes.forEach((nd) => line.appendChild(nd.cloneNode(true)));
+      const kind = el.getAttribute("data-ck") || ""; const h = headerOf(nodes[0]);
+      let g = groups.find((x) => x.kind === kind && x.hkey === (h?.key || null)); if (!g) { g = { kind, hkey: h?.key || null, hbox: h?.box || null, lines: [] }; groups.push(g); }
+      g.lines.push(line);
       // 줄 안의 체크: 원본은 ▷(넘김), 사본은 새 체크
       line.querySelectorAll('[data-anchor="check"]').forEach((c) => {
         const src = ed.current.querySelector(`[data-anchor="check"][data-id="${c.getAttribute("data-id")}"]`);
@@ -3256,10 +3294,18 @@ export default function MemoApp() {
       // 아이디 새로 (형광 메모는 따라감)
       line.querySelectorAll("[data-id]").forEach((c) => { const old = c.getAttribute("data-id"); const nid = (c.hasAttribute("data-hl") ? "hl_" : "") + uid(); c.setAttribute("data-id", nid); if (c.hasAttribute("data-hl") && hlMeta[old]) hlAdd[nid] = hlMeta[old]; });
       line.querySelectorAll('[data-anchor="check"]').forEach((c) => renderCheckChip(c));
-      frag.appendChild(line);
       n++;
     });
     if (!n) return 0;
+    // 종류별로(할 일 → 동그라미 → 살 것), 종류가 바뀌면 빈 줄 하나
+    const KO = { "": 0, o: 1, buy: 2 }; groups.sort((a, b) => KO[a.kind] - KO[b.kind]);
+    let prevKind = null;
+    groups.forEach((g) => {
+      if (prevKind !== null && prevKind !== g.kind) { const bl = document.createElement("div"); bl.appendChild(document.createElement("br")); frag.appendChild(bl); }
+      prevKind = g.kind;
+      if (g.hbox) { g.hbox.querySelectorAll("[data-id]").forEach((c) => c.setAttribute("data-id", (c.hasAttribute("data-hl") ? "hl_" : "") + uid())); frag.appendChild(g.hbox); }
+      g.lines.forEach((l) => frag.appendChild(l));
+    });
     if (Object.keys(hlAdd).length) setHlMeta((m) => { const nm = { ...m, ...hlAdd }; saveHlMeta(nm); return nm; });
     ed.current.appendChild(frag);
     onInput();
@@ -3346,7 +3392,7 @@ export default function MemoApp() {
   const editCkNote = (id) => {
     const el = ed.current?.querySelector(`[data-anchor="check"][data-id="${id}"]`); setCkNote(null); if (!el) return;
     const drop = el.getAttribute("data-dropped") === "1"; const attr = drop ? "data-why" : "data-dnote";
-    const v = window.prompt(drop ? "✕ 폐기 메모 (사유)" : "✎ 완료 메모", el.getAttribute(attr) || ""); if (v === null) return;
+    const v = window.prompt(drop ? "✕ 폐기 메모 (사유)" : el.getAttribute("data-done") === "1" ? "✎ 완료 메모" : "✎ 메모", el.getAttribute(attr) || ""); if (v === null) return;
     const w = v.replace(/[{}\n>]/g, " ").trim(); if (w) el.setAttribute(attr, w); else el.removeAttribute(attr);
     renderCheckChip(el); onInput(); flash(w ? "메모 붙임" : "메모 지움");
   };
@@ -3356,12 +3402,12 @@ export default function MemoApp() {
     const sy = window.scrollY;
     el.setAttribute("data-done", done ? "0" : "1");
     el.setAttribute("data-checked", done ? "" : nowStamp());
-    el.removeAttribute("data-moved"); if (done) el.removeAttribute("data-dnote");
+    el.removeAttribute("data-moved");
     renderCheckChip(el);
     // 완료된 항목은 뒤따르는 줄 텍스트에 취소선 효과(시각용 클래스)
     saveHTML(); scan(); flash(done ? "체크 해제" : "완료 ✓");
     requestAnimationFrame(() => { if (Math.abs(window.scrollY - sy) > 4) window.scrollTo(0, sy); });
-    if (!done) { if (ckNoteT.current) clearTimeout(ckNoteT.current); setCkNote({ id: el.getAttribute("data-id") }); ckNoteT.current = setTimeout(() => setCkNote(null), 6000); }
+    if (!done && !el.getAttribute("data-dnote")) { if (ckNoteT.current) clearTimeout(ckNoteT.current); setCkNote({ id: el.getAttribute("data-id") }); ckNoteT.current = setTimeout(() => setCkNote(null), 6000); }
   };
   // ── 시그니파이어 (★중요 !아이디어 ?의문 ♥마음) ──────────
   const renderSigChip = (chip) => {
@@ -4291,7 +4337,7 @@ export default function MemoApp() {
       if (anchor === "ts") { out += n.getAttribute("data-role") === "close" ? `⟦◷/${label}⟧` : `⟦◷${label}⟧`; return; }
       if (anchor === "mood") { out += `⟦☺${label}⟧`; return; }
       if (anchor === "link") { const u = (n.getAttribute("data-url") || "").replace(/==/g, "%3D%3D").replace(/\)/g, "%29"); out += `[${label.replace(/([\[\]\\])/g, "\\$1")}](${u})`; return; }
-      if (anchor === "check") { const done = n.getAttribute("data-done") === "1"; const mv = !done && n.getAttribute("data-moved"); const c = n.getAttribute("data-created") || ""; const k = done ? (n.getAttribute("data-checked") || "") : (mv || ""); const du = n.getAttribute("data-due") || ""; const kd = ckMark[n.getAttribute("data-ck") || ""] || ""; const dr = !done && mv && n.getAttribute("data-dropped") === "1"; const why = dr ? (n.getAttribute("data-why") || "").replace(/[{}\n>]/g, " ").trim() : ""; const dno = done ? (n.getAttribute("data-dnote") || "").replace(/[{}\n>]/g, " ").trim() : ""; out += `[${done ? "x" : dr ? "-" : mv ? ">" : " "}]{${kd}${c}${du ? " ⏰" + du : ""}${k ? ">" + k : ""}${why ? " ✕" + why : ""}${dno ? " ✎" + dno : ""}}`; return; }
+      if (anchor === "check") { const done = n.getAttribute("data-done") === "1"; const mv = !done && n.getAttribute("data-moved"); const c = n.getAttribute("data-created") || ""; const k = done ? (n.getAttribute("data-checked") || "") : (mv || ""); const du = n.getAttribute("data-due") || ""; const kd = ckMark[n.getAttribute("data-ck") || ""] || ""; const dr = !done && mv && n.getAttribute("data-dropped") === "1"; const why = dr ? (n.getAttribute("data-why") || "").replace(/[{}\n>]/g, " ").trim() : ""; const dno = !dr ? (n.getAttribute("data-dnote") || "").replace(/[{}\n>]/g, " ").trim() : ""; out += `[${done ? "x" : dr ? "-" : mv ? ">" : " "}]{${kd}${c}${du ? " ⏰" + du : ""}${k ? ">" + k : ""}${why ? " ✕" + why : ""}${dno ? " ✎" + dno : ""}}`; return; }
       if (anchor === "period") { out += `⟦▦${n.getAttribute("data-start") || ""}|${n.getAttribute("data-end") || ""}⟧`; return; }
       if (anchor === "sig") { out += `⟦✦${n.getAttribute("data-sig") || "star"}⟧`; return; }
       if (anchor === "wikilink") { out += `[[${label.replace(/\]/g, "")}]]`; return; }
@@ -4968,7 +5014,7 @@ export default function MemoApp() {
     // ⑥ 링크 [라벨](주소)
     h = h.replace(/\[([^\]\n]*)\]\(((?:https?:\/\/|www\.)[^)\s]+)\)/g, (_, l, u) => { const url = unesc(u).replace(/%3D%3D/g, "==").replace(/%29/g, ")"); const label = unesc(l).trim() || hostOf(url); return `<span data-anchor="link" data-id="${uid()}" data-url="${esc(url)}" data-label="${esc(label)}" contenteditable="false" class="chip chip-link"><img class="lk-fav" src="${esc(faviconUrl(url))}" alt="" onerror="this.style.display='none'"><span class="chip-txt">${esc(label)}</span><span class="lk-ext">↗</span></span>`; });
     // ⑦ 체크박스 [ ]{만든시각} / [x]{만든시각>체크시각}
-    h = h.replace(/\[( |x|&gt;|-)\]\{([^}]*?)(?:&gt;([^}]*))?\}/g, (_, g, created00, checked0) => { const done = g === "x"; const drop = g === "-"; const mv = g === "&gt;" || drop; const wm = drop ? (checked0 || "").match(/^(.*?)\s*✕(.*)$/) : done ? (checked0 || "").match(/^(.*?)\s*✎(.*)$/) : null; const checked = wm ? wm[1] : checked0; const why = wm && drop ? wm[2].trim() : ""; const dnote = wm && done ? wm[2].trim() : ""; const km = (created00 || "").match(/^([◇○])\s*/); const kd = km ? (km[1] === "◇" ? "buy" : "o") : ""; const created0 = km ? created00.slice(km[0].length) : created00; const dm = (created0 || "").match(/^(.*?)\s*⏰(\d{4}-\d{2}-\d{2})\s*$/); const created = dm ? dm[1] : created0; const due = dm ? dm[2] : ""; return `<span data-anchor="check" data-id="${uid()}" data-label="${done ? "done" : "todo"}"${kd ? ` data-ck="${kd}"` : ""} data-created="${esc(unesc(created || ""))}"${due ? ` data-due="${due}"` : ""} data-done="${done ? "1" : "0"}" data-checked="${done ? esc(unesc(checked || "")) : ""}"${mv ? ` data-moved="${esc(unesc(checked || "x"))}" title="${drop ? "폐기" : "다음 날로 넘김"}"` : ""}${drop ? ` data-dropped="1"${why ? ` data-why="${esc(unesc(why))}"` : ""}` : ""}${dnote ? ` data-dnote="${esc(unesc(dnote))}"` : ""} contenteditable="false" class="chip chip-check${done ? " ck-done" : ""}${drop ? " ck-drop" : ""}"><span class="ck-box${kd ? " ck-k-" + kd : ""}">${ckGlyph(kd, done, mv, drop)}</span>${due ? `<span class="ck-due">⏰${due.slice(5)}</span>` : ""}${done && (checked || "").length >= 16 ? `<span class="ck-at">${esc(unesc(checked)).slice(5, 16)}${dnote ? " ✎" : ""}</span>` : ""}${drop && (checked || "").length >= 16 ? `<span class="ck-at ck-at-drop">${esc(unesc(checked)).slice(5, 16)}${why ? " ✎" : ""}</span>` : ""}</span>`; });
+    h = h.replace(/\[( |x|&gt;|-)\]\{([^}]*?)(?:&gt;([^}]*))?\}/g, (_, g, created00, checked0) => { const done = g === "x"; const drop = g === "-"; const mv = g === "&gt;" || drop; const wm = drop ? (checked0 || "").match(/^(.*?)\s*✕(.*)$/) : done ? (checked0 || "").match(/^(.*?)\s*✎(.*)$/) : null; const checked = wm ? wm[1] : checked0; const why = wm && drop ? wm[2].trim() : ""; const dnote0 = wm && done ? wm[2].trim() : ""; const km = (created00 || "").match(/^([◇○])\s*/); const kd = km ? (km[1] === "◇" ? "buy" : "o") : ""; const created0a = km ? created00.slice(km[0].length) : created00; const om = !done && !drop ? (created0a || "").match(/^(.*?)\s*✎(.*)$/) : null; const created0 = om ? om[1] : created0a; const dnote = om ? om[2].trim() : dnote0; const dm = (created0 || "").match(/^(.*?)\s*⏰(\d{4}-\d{2}-\d{2})\s*$/); const created = dm ? dm[1] : created0; const due = dm ? dm[2] : ""; return `<span data-anchor="check" data-id="${uid()}" data-label="${done ? "done" : "todo"}"${kd ? ` data-ck="${kd}"` : ""} data-created="${esc(unesc(created || ""))}"${due ? ` data-due="${due}"` : ""} data-done="${done ? "1" : "0"}" data-checked="${done ? esc(unesc(checked || "")) : ""}"${mv ? ` data-moved="${esc(unesc(checked || "x"))}" title="${drop ? "폐기" : "다음 날로 넘김"}"` : ""}${drop ? ` data-dropped="1"${why ? ` data-why="${esc(unesc(why))}"` : ""}` : ""}${dnote ? ` data-dnote="${esc(unesc(dnote))}"` : ""} contenteditable="false" class="chip chip-check${done ? " ck-done" : ""}${drop ? " ck-drop" : ""}"><span class="ck-box${kd ? " ck-k-" + kd : ""}">${ckGlyph(kd, done, mv, drop)}</span>${due ? `<span class="ck-due">⏰${due.slice(5)}</span>` : ""}${done && (checked || "").length >= 16 ? `<span class="ck-at">${esc(unesc(checked)).slice(5, 16)}</span>` : ""}${drop && (checked || "").length >= 16 ? `<span class="ck-at ck-at-drop">${esc(unesc(checked)).slice(5, 16)}</span>` : ""}${(drop ? why : dnote) ? `<span class="ck-memo${drop ? " drop" : ""}">✎ ${esc(unesc(drop ? why : dnote))}</span>` : ""}</span>`; });
     // ⑧ 옛 형식 토큰 (예전 백업도 계속 읽힘)
     h = h.replace(/⟦◷\/(.+?)⟧/g, (_, l) => `<span data-anchor="ts" data-id="${uid()}" data-role="close" data-label="${esc(l)}" contenteditable="false" class="chip chip-ts chip-ts-close"><span class="chip-txt">⌟ ${esc(l)} 끝</span></span>`);
     h = h.replace(/⟦◷(.+?)⟧/g, (_, l) => `<span data-anchor="ts" data-id="${uid()}" data-role="open" data-label="${esc(l)}" contenteditable="false" class="chip chip-ts"><span class="chip-txt">◷\u2009${esc(l)}</span></span>`);
@@ -5948,7 +5994,7 @@ export default function MemoApp() {
             {(anchorMenu.type === "tag" || anchorMenu.type === "person" || anchorMenu.type === "sig") && <button className="menu-i" onClick={() => { setCollect({ type: anchorMenu.type, label: anchorMenu.label }); setAnchorMenu(null); }}>≡ {anchorMenu.type === "sig" ? "이 표식 모아보기" : "청크 모아보기"}</button>}
             {(() => { const el = ed.current?.querySelector(`[data-anchor="${anchorMenu.type}"][data-id="${anchorMenu.id}"]`); if (!el) return null; return <button className="menu-i" onClick={() => { setAnchorMenu(null); startMove(el); }}>↕ 위치 옮기기 <span className="menu-k">{anchorMenu.type === "block" ? "블럭째" : "이 줄"} 위아래로</span></button>; })()}
             {anchorMenu.type === "check" && (() => { const el0 = ed.current?.querySelector(`[data-anchor="check"][data-id="${anchorMenu.id}"]`); const k0 = el0?.getAttribute("data-ck") || ""; return <div className="menu-i ck-kindrow" role="group" aria-label="체크 종류">{CK_KINDS.map(([k, g, n]) => <button key={k || "t"} className={"chipbtn" + (k0 === k ? " on" : "")} aria-pressed={k0 === k} onClick={() => { setAnchorMenu(null); if (!el0) return; if (k) el0.setAttribute("data-ck", k); else el0.removeAttribute("data-ck"); if (k === "buy") el0.removeAttribute("data-moved"); renderCheckChip(el0); onInput(); flash(g + " " + n); }}>{g} {n}</button>)}</div>; })()}
-            {anchorMenu.type === "check" && (() => { const el0 = ed.current?.querySelector(`[data-anchor="check"][data-id="${anchorMenu.id}"]`); if (!el0) return null; const dn = el0.getAttribute("data-done") === "1", dr = el0.getAttribute("data-dropped") === "1"; if (!dn && !dr) return null; return <button className="menu-i" onClick={() => { setAnchorMenu(null); editCkNote(anchorMenu.id); }}>✎ {dn ? "완료" : "폐기"} 메모 <span className="menu-k">{(dn ? el0.getAttribute("data-dnote") : el0.getAttribute("data-why")) || "비어 있음"}</span></button>; })()}
+            {anchorMenu.type === "check" && (() => { const el0 = ed.current?.querySelector(`[data-anchor="check"][data-id="${anchorMenu.id}"]`); if (!el0) return null; const dn = el0.getAttribute("data-done") === "1", dr = el0.getAttribute("data-dropped") === "1"; return <button className="menu-i" onClick={() => { setAnchorMenu(null); editCkNote(anchorMenu.id); }}>✎ {dn ? "완료 " : dr ? "폐기 " : ""}메모 <span className="menu-k">{(dr ? el0.getAttribute("data-why") : el0.getAttribute("data-dnote")) || "비어 있음"}</span></button>; })()}
             {anchorMenu.type === "check" && (() => { const el0 = ed.current?.querySelector(`[data-anchor="check"][data-id="${anchorMenu.id}"]`); if (!el0 || el0.getAttribute("data-done") === "1" || el0.getAttribute("data-moved")) return null; return <button className="menu-i" onClick={() => { setAnchorMenu(null); dropChecks([anchorMenu.id]); }}>✕ 폐기 <span className="menu-k">이 날짜에 버림 · 사유</span></button>; })()}
             {anchorMenu.type === "check" && <button className="menu-i" onClick={() => { const el = ed.current?.querySelector(`[data-anchor="check"][data-id="${anchorMenu.id}"]`); setAnchorMenu(null); if (!el) return; const cur = el.getAttribute("data-due") || ""; const v = window.prompt("마감일 (YYYY-MM-DD, 비우면 없앰)", cur || nowStamp().slice(0, 10)); if (v === null) return; const t = v.trim().replace(/[./]/g, "-"); if (!t) el.removeAttribute("data-due"); else if (/^\d{4}-\d{2}-\d{2}$/.test(t)) el.setAttribute("data-due", t); else { flash("날짜 형식: 2026-12-20"); return; } renderCheckChip(el); onInput(); flash(t ? "⏰ 마감 " + t : "마감일 없앰"); }}>⏰ 마감일 {(() => { const d = ed.current?.querySelector(`[data-anchor="check"][data-id="${anchorMenu.id}"]`)?.getAttribute("data-due"); return d ? `(${d})` : "정하기"; })()}</button>}
             <button className="menu-i" onClick={() => anchorMenuEdit(anchorMenu)}>✎ 편집·정보</button>
@@ -7645,7 +7691,7 @@ function DigestModal({ onJumpNode, initialTags, index, ed, moodMeta, bookmarkMet
             <button key={a.id} className="digest-i" onClick={() => onJump(a.id)}>
               <span className="digest-m" style={{ color: a.done ? "#3B8B5A" : "var(--muted)" }}>{ckGlyph(a.ck, a.done, a.moved, a.dropped)}</span>
               <span className="digest-t" style={a.done ? { textDecoration: "line-through", opacity: 0.6 } : null}>{a.note || "(내용 없음)"}</span>
-              <span className="digest-c">만듦 {a.created ? a.created.slice(5) : "—"}{a.due ? ` · ⏰${a.due.slice(5)}` : ""}{a.done && a.checked ? ` · 완료 ${a.checked.slice(5)}${a.dnote ? " ✎" + a.dnote : ""}` : ""}{a.dropped ? ` · ✕폐기 ${String(a.moved).slice(5)}${a.why ? " " + a.why : ""}` : ""}</span>
+              <span className="digest-c">만듦 {a.created ? a.created.slice(5) : "—"}{a.due ? ` · ⏰${a.due.slice(5)}` : ""}{a.done && a.checked ? ` · 완료 ${a.checked.slice(5)}` : ""}{a.dnote ? ` · ✎${a.dnote}` : ""}{a.dropped ? ` · ✕폐기 ${String(a.moved).slice(5)}${a.why ? " " + a.why : ""}` : ""}</span>
             </button>
           );
           return (
@@ -8191,7 +8237,7 @@ function Calendar({ month, setMonth, moodsByDay: moodsByDay0, tsList: tsList0, m
       if (it._kind === "sched") { L.push(`- 📅 ${it.time ? it.time + " " : ""}${it.text}${it.end ? ` (${it.date.slice(5)}~${it.end.slice(5)})` : ""}${it.done === true ? " ✓" : ""}`); return; }
       const mk = it._kind === "ts" ? "◷" : it._kind === "period" ? "⬚" : it._kind === "check" ? (it.done ? "[x]" : "[ ]") : it._kind === "mood" ? "☺" : "▤";
       const main = it._kind === "block" ? (it.title || it.label) : it._kind === "period" ? `${it.start || ""} ~ ${it.end || "진행중"}` : it._kind === "check" ? (it.note || "(체크)") : it.label;
-      const sub = it._kind === "ts" || it._kind === "period" ? (it.note || it.context) : it._kind === "check" ? [it.created && "작성 " + it.created.slice(5, 16), it.done && it.checked && "완료 " + it.checked.slice(5, 16) + (it.dnote ? " ✎" + it.dnote : ""), it.dropped && "✕폐기 " + String(it.moved).slice(5, 16) + (it.why ? " ✎" + it.why : "")].filter(Boolean).join(" · ") : (it.context || it.snippet);
+      const sub = it._kind === "ts" || it._kind === "period" ? (it.note || it.context) : it._kind === "check" ? [it.created && "작성 " + it.created.slice(5, 16), it.done && it.checked && "완료 " + it.checked.slice(5, 16), !it.dropped && it.dnote && "✎" + it.dnote, it.dropped && "✕폐기 " + String(it.moved).slice(5, 16) + (it.why ? " ✎" + it.why : "")].filter(Boolean).join(" · ") : (it.context || it.snippet);
       const dy = it._kind === "mood" ? (moodMeta[it.id]?.diary || "") : "";
       L.push(`- ${mk} ${main || ""}${sub ? " — " + String(sub).replace(/\s+/g, " ").trim() : ""}`);
       if (dy) L.push("    " + dy.replace(/\n/g, "\n    "));
@@ -8259,7 +8305,7 @@ function Calendar({ month, setMonth, moodsByDay: moodsByDay0, tsList: tsList0, m
                   {it._kind === "block" ? (it.title || it.label) : it._kind === "period" ? `${it.start || ""} ~ ${it.end || "진행중"}` : it._kind === "check" ? (it.note || "(체크)") : it.label}
                   {it._kind === "mood" && moodMeta[it.id]?.diary && <span style={{ color: "var(--muted)" }}> · 📖</span>}
                 </span>
-                <span className="caldetail-c">{it._kind === "ts" || it._kind === "period" ? (it.note || it.context) : it._kind === "check" ? [it.created && "작성 " + it.created.slice(5, 16), it.done && it.checked && "완료 " + it.checked.slice(5, 16) + (it.dnote ? " ✎" + it.dnote : ""), it.dropped && "✕폐기 " + String(it.moved).slice(5, 16) + (it.why ? " ✎" + it.why : "")].filter(Boolean).join(" · ") : (it.context || it.snippet)}</span>
+                <span className="caldetail-c">{it._kind === "ts" || it._kind === "period" ? (it.note || it.context) : it._kind === "check" ? [it.created && "작성 " + it.created.slice(5, 16), it.done && it.checked && "완료 " + it.checked.slice(5, 16), !it.dropped && it.dnote && "✎" + it.dnote, it.dropped && "✕폐기 " + String(it.moved).slice(5, 16) + (it.why ? " ✎" + it.why : "")].filter(Boolean).join(" · ") : (it.context || it.snippet)}</span>
               </button>
             ))}
           </div>
@@ -8356,6 +8402,8 @@ const CSS = `
 .ck-droplog{ font-size:11.5px; color:var(--muted); }
 .carry-kinds{ display:flex; gap:6px; flex-wrap:wrap; margin:4px 0; }
 .ck-at.ck-at-drop{ color:#B0484E; }
+.chip-check .ck-memo{ float:right; margin-left:10px; max-width:46%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; line-height:inherit; color:var(--muted); font-style:italic; }
+.chip-check .ck-memo.drop{ color:#B0484E; }
 .ck-snack{ position:fixed; left:50%; transform:translateX(-50%); bottom:calc(64px + var(--kb, 0px)); z-index:71; display:flex; gap:6px; align-items:center; background:var(--paper); border:1px solid var(--line); border-radius:999px; padding:5px 6px 5px 14px; box-shadow:0 6px 20px rgba(20,25,37,.16); font-size:13px; }
 .mv-box{ position:fixed; z-index:60; pointer-events:none; border:2px solid var(--accent); border-radius:6px; background:color-mix(in srgb, var(--accent) 8%, transparent); transition:top .12s ease, height .12s ease; }
 .mv-bar{ position:fixed; left:8px; right:8px; bottom:calc(8px + var(--kb, 0px)); z-index:70; background:var(--paper); border:1px solid var(--line); border-radius:12px; box-shadow:0 6px 24px rgba(20,25,37,.18); padding:8px; display:flex; flex-direction:column; gap:6px; max-width:640px; margin:0 auto; }
