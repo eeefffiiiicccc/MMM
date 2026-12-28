@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.48.2"; // 업데이트마다 올림
+const VERSION = "0.49.0"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -2148,11 +2148,82 @@ export default function MemoApp() {
     setTimeout(() => { hr.scrollIntoView({ block: "center", behavior: "smooth" }); hr.classList.add("flash"); setTimeout(() => hr.classList.remove("flash"), 1200); }, 50);
     flash(targetId ? "선 아래로 옮김 ✓" : "맨 아래로 옮김 ✓");
   };
+  // ↕ 옮기기 모드: 줄·접기·블럭·선·날짜선을 한 칸씩 위아래로
+  const [mv, setMv] = useState(null); // {a: firstNode, b: lastNode, tick}
+  const mvRef = useRef(null); mvRef.current = mv;
+  const MV_BLOCK = /^(DIV|P|HR|TABLE|BLOCKQUOTE|UL|OL|PRE|H[1-6]|SECTION|FIGURE|DETAILS)$/;
+  const isBlk = (n) => n && n.nodeType === 1 && (MV_BLOCK.test(n.tagName) || bigEl(n));
+  const mvUnits = () => {
+    const root = ed.current; const units = []; let cur = [];
+    for (const n of [...root.childNodes]) {
+      if (isBlk(n)) { if (cur.length) { units.push(cur); cur = []; } units.push([n]); continue; }
+      cur.push(n); if (n.nodeType === 1 && n.tagName === "BR") { units.push(cur); cur = []; }
+    }
+    if (cur.length) units.push(cur);
+    return units.filter((u) => !(u.length === 1 && u[0].nodeType === 3 && !u[0].nodeValue));
+  };
+  const topOf = (n) => { const root = ed.current; while (n && n.parentNode && n.parentNode !== root) n = n.parentNode; return n && n.parentNode === root ? n : null; };
+  const mvIdx = (units, n) => units.findIndex((u) => u.includes(n));
+  const mvFixBr = () => { // 글 줄이 블럭 없이 다른 글 줄에 붙지 않게 BR 보충
+    for (const u of mvUnits()) { const last = u[u.length - 1]; if (isBlk(last) || (last.nodeType === 1 && last.tagName === "BR")) continue; const nx = last.nextSibling; if (nx && !isBlk(nx)) last.after(document.createElement("br")); }
+  };
+  const startMove = (nodeA, nodeB) => {
+    const a = topOf(nodeA), b = topOf(nodeB || nodeA); if (!a || !b) { flash("옮길 곳을 못 찾았어요"); return; }
+    const us = mvUnits(); let i = mvIdx(us, a), j = mvIdx(us, b); if (i < 0 || j < 0) { flash("옮길 곳을 못 찾았어요"); return; } if (i > j) [i, j] = [j, i];
+    document.activeElement?.blur?.(); window.getSelection()?.removeAllRanges();
+    setMv({ a: us[i][0], b: us[j][us[j].length - 1], tick: 0 });
+  };
+  const startMoveHere = () => {
+    const sl = window.getSelection(); if (!sl?.rangeCount || !ed.current?.contains(sl.anchorNode)) { flash("옮길 줄에 먼저 커서를 두세요"); return; }
+    const r = sl.getRangeAt(0); const pick = (n, o) => (n.nodeType === 1 && n.childNodes[o]) ? n.childNodes[Math.min(o, n.childNodes.length - 1)] : n;
+    let a = pick(r.startContainer, r.startOffset), b = pick(r.endContainer, Math.max(0, r.endOffset - (r.collapsed ? 0 : 1)));
+    if (a === ed.current) a = ed.current.childNodes[Math.min(r.startOffset, ed.current.childNodes.length - 1)];
+    if (b === ed.current) b = ed.current.childNodes[Math.max(0, Math.min(r.endOffset - 1, ed.current.childNodes.length - 1))];
+    startMove(a, b);
+  };
+  const mvGroup = (us, m) => { const i = mvIdx(us, m.a), j = mvIdx(us, m.b); return i < 0 || j < 0 ? null : [i, j]; };
+  const isEdge = (u) => u.length === 1 && u[0].nodeType === 1 && (u[0].classList.contains("daybreak") || u[0].matches?.("hr.hr-divider"));
+  const mvStep = (dir, far) => {
+    const m = mvRef.current; if (!m || !ed.current) return; let moved = 0;
+    for (let k = 0; k < 400; k++) {
+      const us = mvUnits(); const g = mvGroup(us, m); if (!g) { setMv(null); return; } const [i, j] = g;
+      const groupNodes = us.slice(i, j + 1).flat();
+      if (dir < 0) { if (i === 0) break; const u = us[i - 1]; const after = groupNodes[groupNodes.length - 1]; let ref = after.nextSibling; u.forEach((n) => ed.current.insertBefore(n, ref)); moved++; if (!far || isEdge(u)) break; }
+      else { if (j >= us.length - 1) break; const u = us[j + 1]; u.forEach((n) => ed.current.insertBefore(n, groupNodes[0])); moved++; if (!far || isEdge(u)) break; }
+    }
+    if (!moved) { flash(dir < 0 ? "맨 위예요" : "맨 아래예요"); return; }
+    mvFixBr(); onInput(); setMv((x) => x && { ...x, tick: x.tick + 1 });
+    setTimeout(() => { try { (m.a.nodeType === 1 ? m.a : m.a.parentElement)?.scrollIntoView({ block: "center", behavior: "smooth" }); } catch {} }, 20);
+  };
+  const mvGrow = (side) => { // 묶음 늘리기/줄이기
+    const m = mvRef.current; if (!m) return; const us = mvUnits(); const g = mvGroup(us, m); if (!g) return; let [i, j] = g;
+    if (side === "up+" && i > 0) i--; else if (side === "dn+" && j < us.length - 1) j++; else if (side === "up-" && i < j) i++; else if (side === "dn-" && j > i) j--; else return;
+    setMv({ ...m, a: us[i][0], b: us[j][us[j].length - 1], tick: m.tick + 1 });
+  };
+  const mvToSecEnd = () => { // 이 구획 끝(다음 선·날짜선 앞)까지 묶기
+    const m = mvRef.current; if (!m) return; const us = mvUnits(); const g = mvGroup(us, m); if (!g) return; let [i, j] = g;
+    while (j < us.length - 1 && !isEdge(us[j + 1])) j++;
+    setMv({ ...m, a: us[i][0], b: us[j][us[j].length - 1], tick: m.tick + 1 });
+  };
+  const mvPickEdge = (dir) => { // 가장 가까운 선·날짜선 하나만 고르기
+    const m = mvRef.current; if (!m) return; const us = mvUnits(); const g = mvGroup(us, m); if (!g) return;
+    let k = dir < 0 ? g[0] - 1 : g[1] + 1; while (k >= 0 && k < us.length && !isEdge(us[k])) k += dir;
+    if (k < 0 || k >= us.length) { flash("그쪽엔 선이 없어요"); return; }
+    setMv({ ...m, a: us[k][0], b: us[k][0], tick: m.tick + 1 });
+  };
+  const [mvBox, setMvBox] = useState(null);
+  useEffect(() => {
+    if (!mv) { setMvBox(null); return; }
+    const calc = () => { const m = mvRef.current; if (!m || !m.a.isConnected || !m.b.isConnected) { setMvBox(null); return; } try { const r = document.createRange(); r.setStartBefore(m.a); r.setEndAfter(m.b); const rs = [...r.getClientRects()]; if (!rs.length) return setMvBox(null); const top = Math.min(...rs.map((x) => x.top)), bot = Math.max(...rs.map((x) => x.bottom)); const er = ed.current.getBoundingClientRect(); setMvBox({ top, h: Math.max(18, bot - top), left: er.left, w: er.width }); } catch { setMvBox(null); } };
+    calc(); const t = setInterval(calc, 250); window.addEventListener("scroll", calc, true); window.addEventListener("resize", calc);
+    return () => { clearInterval(t); window.removeEventListener("scroll", calc, true); window.removeEventListener("resize", calc); };
+  }, [mv]); // eslint-disable-line
   const [scrapMenu, setScrapMenu] = useState(null);
   const openScrapMenu = (sc) => { if (!sc.getAttribute("data-sid")) sc.setAttribute("data-sid", uid()); const st = sc.querySelector(":scope > .scrap-tags"); setScrapMenu({ note: (() => { const nt = sc.querySelector(":scope > .scrap-note"); if (!nt) return ""; const c = nt.cloneNode(true); c.querySelectorAll("br").forEach((x) => x.replaceWith("\n")); return (c.textContent || "").replace(/[\u200b]/g, "").trim(); })(), sid: sc.getAttribute("data-sid"), title: sc.getAttribute("data-title") || "", tags: st ? [...st.querySelectorAll("[data-anchor]")].map((c) => (c.getAttribute("data-anchor") === "tag" ? "#" : c.getAttribute("data-kind") === "fic" ? "@@" : "@") + c.getAttribute("data-label")).join(" ") : "", lines: (() => { const h = sc.cloneNode(true); return extractText(h, {}, null).split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 10).map((x) => x.length > 60 ? x.slice(0, 60) + "…" : x); })() }); };
   const scrapEl = (sid) => ed.current?.querySelector(`.scrap[data-sid="${sid}"]`);
   const scrapAct = (sid, act, arg) => {
     const sc = scrapEl(sid); setScrapMenu(null); if (!sc) return;
+    if (act === "move") { startMove(sc); return; }
     if (act === "title") { sc.setAttribute("data-title", (arg || "").trim() || "접은 글"); onInput(); flash("제목 바꿈"); return; }
     if (act === "tags") { setScrapTags(sc, arg || ""); onInput(); scan(); flash("접기 태그 바꿈"); return; }
     if (act === "note") { let nt = sc.querySelector(":scope > .scrap-note"); const v = (arg || "").trim(); if (!v) { if (nt) nt.remove(); onInput(); flash("코멘트 지움"); return; } if (!nt) { nt = document.createElement("div"); nt.className = "scrap-note"; sc.appendChild(nt); } nt.innerHTML = ""; v.split("\n").forEach((ln, k) => { if (k) nt.appendChild(document.createElement("br")); nt.appendChild(document.createTextNode(ln)); }); ensureFoldHandles(); onInput(); flash("💬 코멘트 달았어요 · 펼치면 맨 아래 상자에"); return; }
@@ -5606,6 +5677,7 @@ export default function MemoApp() {
             <span className="foot-jumps">
               <button className="foot-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => { if (ed.current) ed.current.scrollTop = 0; }} title="맨 위로">⤒</button>
               <button className="foot-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => jumpLastEdit()} title="마지막으로 쓴 곳으로">✎ 쓰던 곳</button>
+              <button className="foot-btn" onMouseDown={(e) => e.preventDefault()} onClick={startMoveHere} title="커서 있는 줄(고른 줄들·접기·블럭)을 위아래로 옮기기" aria-label="옮기기">↕</button>
               <button className="foot-btn foot-end" onMouseDown={(e) => e.preventDefault()} onClick={goEnd} title="맨 끝 빈 줄로 (접기·블럭 밖) · 거기서 바로 쓰기">↧ 끝에 쓰기</button>
             </span>
           </div>
@@ -5859,6 +5931,7 @@ export default function MemoApp() {
               </div>
             )}
             {(anchorMenu.type === "tag" || anchorMenu.type === "person" || anchorMenu.type === "sig") && <button className="menu-i" onClick={() => { setCollect({ type: anchorMenu.type, label: anchorMenu.label }); setAnchorMenu(null); }}>≡ {anchorMenu.type === "sig" ? "이 표식 모아보기" : "청크 모아보기"}</button>}
+            {(() => { const el = ed.current?.querySelector(`[data-anchor="${anchorMenu.type}"][data-id="${anchorMenu.id}"]`); if (!el) return null; return <button className="menu-i" onClick={() => { setAnchorMenu(null); startMove(el); }}>↕ 위치 옮기기 <span className="menu-k">{anchorMenu.type === "block" ? "블럭째" : "이 줄"} 위아래로</span></button>; })()}
             {anchorMenu.type === "check" && (() => { const el0 = ed.current?.querySelector(`[data-anchor="check"][data-id="${anchorMenu.id}"]`); const k0 = el0?.getAttribute("data-ck") || ""; return <div className="menu-i ck-kindrow" role="group" aria-label="체크 종류">{CK_KINDS.map(([k, g, n]) => <button key={k || "t"} className={"chipbtn" + (k0 === k ? " on" : "")} aria-pressed={k0 === k} onClick={() => { setAnchorMenu(null); if (!el0) return; if (k) el0.setAttribute("data-ck", k); else el0.removeAttribute("data-ck"); if (k === "buy") el0.removeAttribute("data-moved"); renderCheckChip(el0); onInput(); flash(g + " " + n); }}>{g} {n}</button>)}</div>; })()}
             {anchorMenu.type === "check" && (() => { const el0 = ed.current?.querySelector(`[data-anchor="check"][data-id="${anchorMenu.id}"]`); if (!el0 || el0.getAttribute("data-done") === "1" || el0.getAttribute("data-moved")) return null; return <button className="menu-i" onClick={() => { setAnchorMenu(null); dropChecks([anchorMenu.id]); }}>✕ 폐기 <span className="menu-k">이 날짜에 버림 · 사유</span></button>; })()}
             {anchorMenu.type === "check" && <button className="menu-i" onClick={() => { const el = ed.current?.querySelector(`[data-anchor="check"][data-id="${anchorMenu.id}"]`); setAnchorMenu(null); if (!el) return; const cur = el.getAttribute("data-due") || ""; const v = window.prompt("마감일 (YYYY-MM-DD, 비우면 없앰)", cur || nowStamp().slice(0, 10)); if (v === null) return; const t = v.trim().replace(/[./]/g, "-"); if (!t) el.removeAttribute("data-due"); else if (/^\d{4}-\d{2}-\d{2}$/.test(t)) el.setAttribute("data-due", t); else { flash("날짜 형식: 2026-12-20"); return; } renderCheckChip(el); onInput(); flash(t ? "⏰ 마감 " + t : "마감일 없앰"); }}>⏰ 마감일 {(() => { const d = ed.current?.querySelector(`[data-anchor="check"][data-id="${anchorMenu.id}"]`)?.getAttribute("data-due"); return d ? `(${d})` : "정하기"; })()}</button>}
@@ -6056,6 +6129,12 @@ export default function MemoApp() {
         </div><div className="tidy-sub" style={{ marginTop: 8 }}>칸 안에선 Tab = 다음 칸, Enter = 칸 안 줄바꿈</div></div>
         <div className="pefoot"><button className="gbtn" onClick={() => setTableMenu(false)}>닫기</button></div>
       </div></div>}
+      {mv && mvBox && <div className="mv-box" style={{ top: mvBox.top - 3, left: mvBox.left - 4, width: mvBox.w + 8, height: mvBox.h + 6 }} aria-hidden="true" />}
+      {mv && <div className="mv-bar app-chrome" role="toolbar" aria-label="옮기기">
+        <div className="mv-row"><b>↕ 옮기기</b><span className="mv-k">한 칸씩 · ⤒⤓는 선·날짜선 하나 넘을 때까지</span><button className="gbtn primary" style={{ marginLeft: "auto" }} onClick={() => { setMv(null); flash("옮기기 끝"); }}>✓ 끝</button></div>
+        <div className="mv-row"><button className="gbtn mv-big" onClick={() => mvStep(-1)} aria-label="한 칸 위로">↑</button><button className="gbtn mv-big" onClick={() => mvStep(1)} aria-label="한 칸 아래로">↓</button><button className="gbtn" onClick={() => mvStep(-1, true)} title="위쪽 선·날짜선 하나 넘을 때까지">⤒ 선 넘어 위</button><button className="gbtn" onClick={() => mvStep(1, true)} title="아래쪽 선·날짜선 하나 넘을 때까지">⤓ 선 넘어 아래</button></div>
+        <div className="mv-row mv-sm"><span className="mv-k">묶음</span><button className="chipbtn" onClick={() => mvGrow("up+")}>＋위 줄</button><button className="chipbtn" onClick={() => mvGrow("dn+")}>＋아래 줄</button><button className="chipbtn" onClick={mvToSecEnd} title="다음 선·날짜선 앞까지">구획 끝까지</button><button className="chipbtn" onClick={() => mvGrow("up-")}>－위</button><button className="chipbtn" onClick={() => mvGrow("dn-")}>－아래</button><button className="chipbtn" onClick={() => mvPickEdge(-1)} title="위쪽 가장 가까운 선·날짜선만 고르기">▲ 위 선 고르기</button><button className="chipbtn" onClick={() => mvPickEdge(1)}>▼ 아래 선 고르기</button></div>
+      </div>}
       {intake && <IntakeBar key={intake.sid} data={intake} tags={[...tagList.slice().sort((a, b) => b[1] - a[1]).slice(0, 10).map(([l]) => l), ...(() => { const c = {}; index.forEach((a) => { if (a.type === "person") c[a.label] = (c[a.label] || 0) + 1; }); return Object.entries(c).filter(([n]) => { const p = (people || []).find((x) => x.name === n); return !p || visTab(p.vis); }).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([n]) => "@" + n); })()]} onOk={applyIntake} onSkip={() => setIntake(null)} />}
       {schedAsk && <SchedPick data={schedAsk} onOk={insertSched} onCancel={() => setSchedAsk(null)} />}
       {yearEgg && <YearEgg year={yearEgg} onDone={() => { try { localStorage.setItem("mmm:yearEgg", yearEgg); } catch {} setYearEgg(null); }} />}
@@ -6675,6 +6754,7 @@ function ScrapMenu({ data, onAct, onCancel }) {
             <button className="gbtn" onClick={() => onAct("copy")}>⧉ 복사 창</button>
             <button className="gbtn" onClick={() => onAct("merge")} title="쪼개진 접기 복구: 바로 아래 이어진 같은 제목 접기들을 하나로">⇊ 아래 같은 제목 합치기</button>
             <button className="gbtn" onClick={() => onAct("lift")}>⇡ 오늘 맨 아래로</button>
+            <button className="gbtn" onClick={() => onAct("move")} title="한 칸씩 위아래로 · 선·날짜선 넘기">↕ 위치 옮기기</button>
             <button className="gbtn" onClick={() => onAct("del")} style={{ marginLeft: "auto" }}>✕ 통째로 지우기</button>
           </div>
         </div>
@@ -8258,6 +8338,14 @@ const CSS = `
 .chip-check.ck-drop .ck-box{ color:#B0484E; }
 .ck-droplog{ font-size:11.5px; color:var(--muted); }
 .carry-kinds{ display:flex; gap:6px; flex-wrap:wrap; margin:4px 0; }
+.mv-box{ position:fixed; z-index:60; pointer-events:none; border:2px solid var(--accent); border-radius:6px; background:color-mix(in srgb, var(--accent) 8%, transparent); transition:top .12s ease, height .12s ease; }
+.mv-bar{ position:fixed; left:8px; right:8px; bottom:calc(8px + var(--kb, 0px)); z-index:70; background:var(--paper); border:1px solid var(--line); border-radius:12px; box-shadow:0 6px 24px rgba(20,25,37,.18); padding:8px; display:flex; flex-direction:column; gap:6px; max-width:640px; margin:0 auto; }
+.mv-row{ display:flex; gap:6px; align-items:center; overflow-x:auto; scrollbar-width:none; }
+.mv-row > *{ flex:0 0 auto; }
+.mv-k{ font-size:11.5px; color:var(--muted); }
+.mv-big{ min-width:52px; font-size:18px; }
+.mv-sm .chipbtn{ font-size:12px; }
+@media (prefers-reduced-motion: reduce){ .mv-box{ transition:none; } }
 .ck-n{ opacity:.6; font-size:.9em; margin-left:2px; }
 .chip-period{ color:#7A5CC4; cursor:pointer; } .mode-dark .chip-period{ color:#B49AE8; }
 .chip-period:hover{ background:var(--bar2); border-color:var(--accent); }
