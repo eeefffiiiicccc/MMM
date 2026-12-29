@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.53.0"; // 업데이트마다 올림
+const VERSION = "0.53.1"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -5638,7 +5638,7 @@ export default function MemoApp() {
         </div>
       </header>
 
-      {!viewOnly && <div className="app-chrome app-fmtbar" style={ST.fmtbar} onMouseDown={(e) => e.preventDefault()}>
+      {!viewOnly && !arcMain && <div className="app-chrome app-fmtbar" style={ST.fmtbar} onMouseDown={(e) => e.preventDefault()}>
         <button className="fbtn" {...holdRepeat(undo)} title="실행취소 ⌘Z · 길게 누르면 연속">↶</button>
         <button className="fbtn" {...holdRepeat(redo)} title="다시실행 ⌘⇧Z · 길게 누르면 연속">↷</button>
         <span style={ST.div} />
@@ -5660,9 +5660,9 @@ export default function MemoApp() {
         </>}
       </div>}
 
-      {viewOnly && <div className="app-chrome viewonly-bar"><span>👁 보기 전용 — 눌러도 키보드 안 떠요 (칩·김칠·링크·접기는 그대로 눌러져요)</span><button className="gbtn primary" onClick={() => setViewOnly(false)}>✎ 쓰기</button></div>}
-      {toolsOpen && !viewOnly && !insOpen && <div className="app-chrome app-anchbar ins-folded" style={ST.anchbar}><button className="abtn ins-tog" onMouseDown={(e) => e.preventDefault()} onClick={() => setInsOpen(true)} title="넣기 줄 펼치기">＋ 넣기 ▸</button></div>}
-      {toolsOpen && !viewOnly && insOpen && <div className="app-chrome app-anchbar" style={ST.anchbar} onMouseDown={(e) => { if (e.target.tagName === "BUTTON") e.preventDefault(); }} onPointerOver={placeDropMenu} onPointerDown={placeDropMenu} onClick={toggleDropMenu}>
+      {viewOnly && !arcMain && <div className="app-chrome viewonly-bar"><span>👁 보기 전용 — 눌러도 키보드 안 떠요 (칩·김칠·링크·접기는 그대로 눌러져요)</span><button className="gbtn primary" onClick={() => setViewOnly(false)}>✎ 쓰기</button></div>}
+      {toolsOpen && !viewOnly && !arcMain && !insOpen && <div className="app-chrome app-anchbar ins-folded" style={ST.anchbar}><button className="abtn ins-tog" onMouseDown={(e) => e.preventDefault()} onClick={() => setInsOpen(true)} title="넣기 줄 펼치기">＋ 넣기 ▸</button></div>}
+      {toolsOpen && !viewOnly && !arcMain && insOpen && <div className="app-chrome app-anchbar" style={ST.anchbar} onMouseDown={(e) => { if (e.target.tagName === "BUTTON") e.preventDefault(); }} onPointerOver={placeDropMenu} onPointerDown={placeDropMenu} onClick={toggleDropMenu}>
         <button className="abtn ins-tog" onClick={() => setInsOpen(false)} title="넣기 줄 접기">◂</button>
         {/* 기록: 시간·체크 */}
         <div className="drop">
@@ -5855,7 +5855,7 @@ export default function MemoApp() {
           </div>}
           {viewMode !== "flow" && ready && !arcMain && <SectionView viewOnly={viewOnly} hlMeta={hlMeta} foldWrap={foldWrap} ed={ed} mode={viewMode} onMode={setViewMode} onEdited={() => { onInput(); }} onGo={(n) => { setViewMode("flow"); setTimeout(() => { if (n?.isConnected) jumpNode(n); }, 80); }} />}
           <div ref={bandsRef} className="secbands" aria-hidden="true" style={viewMode !== "flow" ? { display: "none" } : null} />
-          {arcMain && <ArchiveViewer inline key={arcMain._k} arc={arcMain} tabs={tabs.list} board={boardOf(arcMain)} onImport={(html) => { importFromArchive(html, arcMain); setArcMain(null); }} onClose={() => setArcMain(null)} />}
+          {arcMain && <ArchiveViewer inline key={arcMain._k} arc={arcMain} tabs={tabs.list} board={boardOf(arcMain)} mode={viewMode} onMode={setViewMode} foldWrap={foldWrap} onImport={(html) => { importFromArchive(html, arcMain); setArcMain(null); }} onClose={() => setArcMain(null)} />}
           <div ref={ed} className={"editor" + (viewOnly ? " view-only" : "") + (viewMode !== "flow" || arcMain ? " ed-away" : "")} contentEditable={!viewOnly} suppressContentEditableWarning
             onInput={onInput} onKeyDown={onEditorKeyDown} onBeforeInput={onBeforeInput} onKeyUp={rememberSel} onMouseDown={(e) => { if (e.target.closest?.('[data-anchor="check"]')) e.preventDefault(); }} onMouseUp={(e) => { if (e.target.closest?.('[data-anchor="check"]')) return; rememberSel(e); }} onClick={onEditorClick} onPaste={onPaste} onCopy={(e) => onCopyCut(e, false)} onCut={(e) => onCopyCut(e, true)} onScroll={onEditorScroll}
             onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
@@ -6657,7 +6657,8 @@ function PanCenter({ range, chars, storeUse, lastBackup, archives, onBackup, onB
 
 // ── 옛 불판 보기 (읽기 전용) ────────────────────────────────
 // 한 번 탭: 요소(점선 사이) · 한 번 더: 구획(중요선·날짜선 사이) → 가져오기
-function ArchiveViewer({ arc, onImport, onClose, tabs = [], inline, board }) {
+function ArchiveViewer({ arc, onImport, onClose, tabs = [], inline, board, mode: vmode = "flow", onMode, foldWrap }) {
+  const [barMin, setBarMin] = useState(false); const [findOpen, setFindOpen] = useState(false);
   const ref = useRef(null);
   const [aq, setAq] = useState(""); const [hitN, setHitN] = useState(0);
   const findIn = (key, nth = 0) => {
@@ -6702,17 +6703,22 @@ function ArchiveViewer({ arc, onImport, onClose, tabs = [], inline, board }) {
   };
   const copySel = () => { const sel = window.getSelection(); const t = sel && !sel.isCollapsed && ref.current?.contains(sel.anchorNode) ? sel.toString() : ref.current?.innerText || ""; try { navigator.clipboard.writeText(t); } catch {} setCopied(true); setTimeout(() => setCopied(false), 1200); };
   const [copied, setCopied] = useState(false);
+  const [svTick, setSvTick] = useState(0); useEffect(() => { setSvTick((t) => t + 1); }, [arc]);
   if (inline) return (
-    <div className="arc-inline">
+    <div className={"arc-inline" + (barMin ? " min" : "")}>
       <div className="arc-ibar app-chrome">
-        <b>🗄 {board}</b><span className="tidy-sub">{arc.start} ~ {arc.end} · 보기 전용</span>
-        <input className="pein" value={aq} onChange={(e) => setAq(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const n = hitN + (e.shiftKey ? -1 : 1); setHitN(n); findIn(aq, n); } }} placeholder="이 판에서 찾기" aria-label="이 판에서 찾기" />
-        <button className="gbtn" onClick={copySel} title="고른 부분(없으면 전체) 복사">{copied ? "복사됨 ✓" : "⧉ 복사"}</button>
-        <button className="gbtn" onClick={take} title="고른 부분을 지금 판 끝으로">↩ 꺼내오기</button>
-        <button className="gbtn primary" onClick={onClose}>● 지금 판으로</button>
+        <b className="arc-bn">🗄 {board}</b>{!barMin && <span className="tidy-sub">{arc.start} ~ {arc.end} · 보기 전용</span>}
+        <span className="arc-vm" role="group" aria-label="보기">{[["flow", "흐름"], ["list", "목록"], ["cards", "카드"]].map(([k, l]) => <button key={k} className={"chipbtn" + (vmode === k ? " on" : "")} aria-pressed={vmode === k} onClick={() => onMode?.(k)}>{l}</button>)}</span>
+        <button className="gbtn" onClick={() => setFindOpen((v) => !v)} aria-label="이 판에서 찾기" title="이 판에서 찾기">🔍</button>
+        <button className="gbtn" onClick={copySel} title="고른 부분(없으면 전체) 복사">{copied ? "✓" : "⧉"}{barMin ? "" : " 복사"}</button>
+        <button className="gbtn" onClick={take} title="고른 부분을 지금 판 끝으로">↩{barMin ? "" : " 꺼내오기"}</button>
+        <button className="gbtn primary" onClick={onClose} title="지금 판으로">●{barMin ? "" : " 지금 판"}</button>
+        <button className="gbtn" onClick={() => setBarMin((v) => !v)} aria-label={barMin ? "막대 펴기" : "막대 접기"} title={barMin ? "펴기" : "접기"}>{barMin ? "▾" : "▴"}</button>
+        {findOpen && <input className="pein arc-q" autoFocus value={aq} onChange={(e) => setAq(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (vmode !== "flow") onMode?.("flow"); const n = hitN + (e.shiftKey ? -1 : 1); setHitN(n); setTimeout(() => findIn(aq, n), vmode !== "flow" ? 120 : 0); } }} placeholder="이 판에서 찾기 (Enter: 다음)" aria-label="이 판에서 찾기" />}
       </div>
-      <div className="tidy-sub" style={{ padding: "2px 4px" }}>한 번 탭: 요소 · 한 번 더: 구획 · 드래그로 직접 · {mode ? (mode === "elem" ? "요소 선택됨" : mode === "sec" ? "구획 선택됨" : "직접 고름") : ""}</div>
-      <div ref={ref} className="editor arc-view" onClick={pick} dangerouslySetInnerHTML={inner} />
+      {!barMin && vmode === "flow" && <div className="tidy-sub" style={{ padding: "2px 4px" }}>한 번 탭: 요소 · 한 번 더: 구획 · 드래그로 직접 · {mode ? (mode === "elem" ? "요소 선택됨" : mode === "sec" ? "구획 선택됨" : "직접 고름") : ""}</div>}
+      <div ref={ref} className={"editor arc-view" + (vmode !== "flow" ? " ed-away" : "")} onClick={pick} dangerouslySetInnerHTML={inner} />
+      {vmode !== "flow" && <SectionView key={svTick} viewOnly ed={ref} mode={vmode} onMode={onMode} hlMeta={arc.hlMeta || {}} foldWrap={foldWrap} onEdited={() => {}} onGo={(n) => { onMode?.("flow"); setTimeout(() => { try { let f = n?.parentElement; while (f && f !== ref.current) { if (f.getAttribute?.("data-folded") === "1") f.setAttribute("data-folded", "0"); f = f.parentElement; } (n.nodeType === 1 ? n : n.parentElement).scrollIntoView({ block: "center" }); } catch {} }, 100); }} />}
     </div>
   );
   return (
@@ -9136,7 +9142,13 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .pan-di.old{ color:#6B5D33; }
 .arc-inline{ border:2px dashed #D9C98F; border-radius:10px; padding:4px 10px 10px; background:color-mix(in srgb, #F6EFD9 45%, var(--paper)); }
 .arc-ibar{ position:sticky; top:0; z-index:5; display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:6px 0; background:inherit; }
-.arc-ibar .pein{ flex:1 1 140px; min-width:120px; }
+.arc-ibar .pein.arc-q{ flex:1 1 100%; min-width:120px; }
+.arc-ibar .gbtn{ padding:4px 8px; }
+.arc-vm{ display:inline-flex; gap:2px; flex:0 0 auto; }
+.arc-vm .chipbtn, .arc-ibar .gbtn{ white-space:nowrap; flex:0 0 auto; }
+.arc-inline.min .arc-ibar{ flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+.arc-inline.min .tidy-sub{ display:none; }
+.arc-bn{ white-space:nowrap; }
 .brd-tag{ font-size:10.5px; border-radius:5px; padding:0 5px; margin-right:5px; white-space:nowrap; }
 .brd-tag.now{ color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
 .brd-tag.old{ color:#6B5D33; background:#F2E9C9; }
