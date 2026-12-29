@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.51.0"; // 업데이트마다 올림
+const VERSION = "0.52.0"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -4565,7 +4565,7 @@ export default function MemoApp() {
   const buildPanMapHTML = (r) => {
     const L = [];
     const e = (t) => esc(t);
-    L.push(`원본: ${e(panBase(r))} (.md / .json)`);
+    L.push(`원본: 🗄 보관함 ${e(r.start)} ~ ${e(r.end)} (파일로 받았다면 ${e(panBase(r))})`);
     const blocks = [...ed.current.querySelectorAll('[data-anchor="block"]')].filter((b) => !/^(🗺|📖)/.test(b.getAttribute("data-label") || ""));
     if (blocks.length) { L.push("", "▤ 블럭"); blocks.forEach((b) => { const l = b.getAttribute("data-label") || ((extractText(b, null, null) || "").split("\n").map((x) => x.trim()).find(Boolean) || "(이름 없음)").slice(0, 30); const st = blockMeta[l]?.status; L.push(`· ${e(l)}${st ? " [" + e(st) + "]" : ""}`); }); }
     const secs = [...ed.current.querySelectorAll("hr.hr-divider[data-name]")];
@@ -4584,13 +4584,30 @@ export default function MemoApp() {
   };
   const lockMapBlocks = () => { ed.current?.querySelectorAll('[data-anchor="block"]').forEach((b) => { if (/^🗺 불판 지도/.test(b.getAttribute("data-label") || "")) { b.setAttribute("contenteditable", "false"); b.setAttribute("data-locked", "1"); } }); };
   // 불판 갈기: 옛 불판을 앱 안(읽기 전용)에 보관하고, 지도·범례·안 끝난 할 일만 새 불판으로
-  const doRollover = async () => {
+  // 치우기 미리보기: 새 불판으로 따라올 후보
+  const rollPlan = () => {
+    const root = ed.current; if (!root) return null; hoistLines();
+    const secs = []; let cur = null;
+    [...root.childNodes].forEach((c) => { if (c.nodeType === 1 && (c.classList.contains("hr-divider") || c.classList.contains("daybreak"))) { cur = c.classList.contains("hr-divider") ? { hr: c, nodes: [c] } : null; if (cur) secs.push(cur); } else if (cur) cur.nodes.push(c); });
+    const pinned = secs.filter((x) => (x.hr.getAttribute("data-name") || "").startsWith("📌"));
+    const wave = secs.filter((x) => x.hr.getAttribute("data-hrstyle") === "wave" && !pinned.includes(x));
+    const open = [...root.querySelectorAll('[data-anchor="check"]')].filter((c) => c.getAttribute("data-done") !== "1" && !c.getAttribute("data-moved"));
+    const kinds = { "": 0, o: 0, buy: 0 }; open.forEach((c) => { kinds[c.getAttribute("data-ck") || ""]++; });
+    return { secs, pinned, wave, open, kinds };
+  };
+  const doRollover = async (opt = {}) => {
     if (!ed.current) return false;
+    const o = { pinned: true, wave: true, checks: { "": true, o: true, buy: true }, recent: 0, ...opt };
     const r = panRange();
+    const plan = rollPlan();
+    const T = tabsRef.current; const tabObj = T.list.find((t) => t.id === T.active) || T.list[0];
     const id = "p" + dayKey() + "_" + uid();
-    const arc = { id, start: r.start, end: r.end, at: nowStamp(), html: ed.current.innerHTML, hlMeta, blockMeta, people, tagMeta, moodMeta, bookmarkMeta, linkGraph };
-    try { await window.storage.set("memo:archive:" + id, JSON.stringify(arc)); } catch { flash("옛 불판 보관에 실패해서 불판을 갈지 않았어요"); return false; }
-    const list = [{ id, start: r.start, end: r.end, at: arc.at, chars: (ed.current.innerText || "").length }, ...archives];
+    let md = ""; try { md = buildExport(); } catch {}
+    const arc = { id, start: r.start, end: r.end, at: nowStamp(), tab: tabObj?.id || "t0", tabName: tabObj?.name || "", html: ed.current.innerHTML, md, hlMeta, blockMeta, people, tagMeta, moodMeta, bookmarkMeta, linkGraph };
+    try { await window.storage.set("memo:archive:" + id, JSON.stringify(arc)); } catch { flash("보관에 실패해서 치우지 않았어요"); return false; }
+    const entry = { id, start: r.start, end: r.end, at: arc.at, chars: (ed.current.innerText || "").length, tab: arc.tab, tabName: arc.tabName };
+    const list = [entry, ...archives];
+    uploadArchive(arc, entry);
     try { await window.storage.set(K.archives, JSON.stringify(list)); } catch { flash("목록 저장에 실패해서 불판을 갈지 않았어요"); return false; }
     setArchives(list);
     const parts = [];
@@ -4599,10 +4616,19 @@ export default function MemoApp() {
     // 새 지도
     const mapLabel = `🗺 불판 지도 ${r.start} ~ ${r.end}`;
     parts.push(markHTML("block", mapLabel, buildPanMapHTML(r)).replace('<span data-anchor="block"', '<span data-folded="1" data-locked="1" contenteditable="false" data-anchor="block"'));
-    // 안 끝난 할 일: 그 줄째로
-    const open = [...ed.current.querySelectorAll('[data-anchor="check"]')].filter((c) => c.getAttribute("data-done") !== "1" && !c.getAttribute("data-moved"));
+    // 따라오는 것: 📌 고정 구획 → 〰 작업중 구획 → 안 끝난 체크 → 최근 며칠
+    const carried = new Set();
+    const pushSec = (sc) => { sc.nodes.forEach((n) => carried.add(n)); const h = document.createElement("div"); sc.nodes.forEach((n) => h.appendChild(n.cloneNode(true))); parts.push(h.innerHTML); if (!(sc.nodes[sc.nodes.length - 1]?.tagName === "BR")) parts.push("<br>"); };
+    if (o.pinned) plan.pinned.forEach(pushSec);
+    if (o.wave) plan.wave.forEach(pushSec);
+    // 최근 N일: 그 날짜선부터 끝까지 (먼저 정해 두고, 그 안의 체크는 따로 안 뽑음)
+    let recentStart = null;
+    if (o.recent > 0) { const d = new Date(); d.setDate(d.getDate() - o.recent + 1); const cut = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`; recentStart = [...ed.current.children].find((c) => c.classList.contains("daybreak") && (c.getAttribute("data-date") || "").replace(/\D/g, "").slice(0, 8) >= cut) || null; }
+    const inRecent = (n) => { if (!recentStart) return false; let t = n; while (t && t.parentNode !== ed.current) t = t.parentNode; return !!t && !!(recentStart.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING || t === recentStart); };
+    const inCarried = (n) => { let t = n; while (t && t.parentNode !== ed.current) t = t.parentNode; return carried.has(t); };
+    const open = plan.open.filter((c) => o.checks[c.getAttribute("data-ck") || ""] && !inCarried(c) && !inRecent(c));
     if (open.length) {
-      parts.push("<br>📌 넘어온 할 일<br>");
+      parts.push("<br>⟲ 넘어온 할 일<br>");
       const seen = new Set();
       open.forEach((c) => {
         let a = c; while (a.previousSibling && !(a.previousSibling.nodeType === 1 && (a.previousSibling.tagName === "BR" || isElemB(a.previousSibling)))) a = a.previousSibling;
@@ -4612,6 +4638,7 @@ export default function MemoApp() {
         parts.push(holder.innerHTML + "<br>");
       });
     }
+    if (recentStart) { const h = document.createElement("div"); for (let x = recentStart; x; x = x.nextSibling) if (!carried.has(x)) h.appendChild(x.cloneNode(true)); parts.push("<br>" + h.innerHTML); }
     parts.push("<br>");
     takeSnapshotHist(true, "불판 갈기 직전");
     ed.current.innerHTML = parts.join(""); blockCache.current = null;
@@ -4623,7 +4650,7 @@ export default function MemoApp() {
     setSnaps([]); saveSnaps([]);
     lastSnapshot.current = ed.current.innerHTML;
     onInput();
-    flash("불판을 갈았어요 · 옛 불판은 🔥에서 볼 수 있어요");
+    flash("치웠어요 · 지난 내용은 🗄 보관함에 있어요");
     return true;
   };
   // 주사위: 바로 위 1~N 번호 줄이 있으면 뽑힌 선택지를 칩에 이어 보여줌
@@ -4859,9 +4886,37 @@ export default function MemoApp() {
     ed.current.scrollTop += rc.top - er.top - er.height / 3;
     if (el && el !== ed.current) { el.classList.add("flash-target"); setTimeout(() => el.classList.remove("flash-target"), 1400); }
   };
-  const loadArchive = async (id) => { try { const v = await window.storage.get("memo:archive:" + id); return v?.value ? JSON.parse(v.value) : null; } catch { return null; } };
-  const openArchive = async (id) => {
-    try { const v = await window.storage.get("memo:archive:" + id); if (!v?.value) { flash("옛 불판을 못 찾았어요"); return; } setArcView(JSON.parse(v.value)); } catch { flash("옛 불판을 읽지 못했어요"); }
+  // 보관함 서버 칸(mmm_arch): 기기에서 암호화해서 올림. 표가 없으면 조용히 로컬만
+  const [arcRemote, setArcRemote] = useState(""); // "" | "ok" | "no-table" | "off"
+  const uploadArchive = async (arc, entry) => {
+    const c = syncCfg.current; if (!c?.sess || !c.pass || c.arcOff === "no-table") return;
+    try { const token = await sbToken(); const data = await sealText(c.pass, JSON.stringify(arc)); const meta = await sealText(c.pass, JSON.stringify(entry));
+      await sbFetch("/rest/v1/mmm_arch?on_conflict=user_id,id", { method: "POST", token, body: { id: arc.id, meta, data, updated_at: new Date().toISOString() }, headers: { Prefer: "resolution=merge-duplicates,return=minimal" } }); setArcRemote("ok");
+    } catch (e) { const m = String(e?.message || e); if (/mmm_arch|42P01|PGRST205|404|does not exist|schema cache/i.test(m)) { c.arcOff = "no-table"; saveSyncCfg(); setArcRemote("no-table"); } }
+  };
+  const syncArchives = async (retry) => {
+    const c = syncCfg.current; if (!c?.sess || !c.pass) { setArcRemote("off"); return; }
+    if (retry) delete c.arcOff; if (c.arcOff === "no-table") { setArcRemote("no-table"); return; }
+    try {
+      const token = await sbToken(); const rows = (await sbFetch("/rest/v1/mmm_arch?select=id,meta", { token })) || [];
+      const have = new Set(archives.map((a) => a.id)); const add = [];
+      for (const row of rows) { if (have.has(row.id)) continue; try { add.push({ ...JSON.parse(await openText(c.pass, row.meta)), remote: true }); } catch {} }
+      // 이 기기에만 있는 보관분은 올려 둠
+      const remoteIds = new Set(rows.map((x) => x.id));
+      for (const a of archives) if (!remoteIds.has(a.id)) { const arc = await loadArchive(a.id, true); if (arc) await uploadArchive(arc, a); }
+      if (add.length) { const list = [...archives, ...add].sort((a, b) => String(b.at).localeCompare(String(a.at))); setArchives(list); try { await window.storage.set(K.archives, JSON.stringify(list)); } catch {} }
+      setArcRemote("ok"); if (retry) saveSyncCfg();
+    } catch (e) { const m = String(e?.message || e); if (/mmm_arch|42P01|PGRST205|404|does not exist|schema cache/i.test(m)) { c.arcOff = "no-table"; saveSyncCfg(); setArcRemote("no-table"); } }
+  };
+  const loadArchive = async (id, localOnly) => {
+    try { const v = await window.storage.get("memo:archive:" + id); if (v?.value) return JSON.parse(v.value); } catch {}
+    if (localOnly) return null;
+    const c = syncCfg.current; if (!c?.sess || !c.pass) return null;
+    try { const token = await sbToken(); const rows = await sbFetch(`/rest/v1/mmm_arch?select=data&id=eq.${encodeURIComponent(id)}`, { token }); if (!rows?.[0]) return null; const txt = await openText(c.pass, rows[0].data); try { await window.storage.set("memo:archive:" + id, txt); } catch {} return JSON.parse(txt); } catch { return null; }
+  };
+  const openArchive = async (id, focus) => {
+    const arc = await loadArchive(id); if (!arc) { flash("보관분을 못 찾았어요 (다른 기기 것이면 ☁ 로그인 확인)"); return; }
+    setArcView({ ...arc, _focus: focus || "" });
   };
   // 옛 불판의 구간을 지금 불판 끝으로 가져옴 (↻ 수정함 표시와 함께) — 옛 불판은 그대로
   const importFromArchive = (html, arc) => {
@@ -5487,6 +5542,7 @@ export default function MemoApp() {
           <button className="ibtn" onClick={() => { setDigestTab("period"); setDigestRange("7"); setShowDigest(true); }} title="갈무리 · 기간·색별 (형광 모아보기는 안의 탭)" aria-label="갈무리"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4z"/></svg></button>
           <button className="ibtn mobile-only" onClick={() => setSideOpen((v) => !v)} title="패널 열기/닫기" aria-label="패널"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
           <button className="ibtn" onClick={() => setShowSearch(true)} title="검색 · 결과 목록 (옛 불판·형광 메모까지)" aria-label="검색"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg></button>
+          <button className="ibtn" onClick={() => setShowPan(true)} title="보관함 (지난 불판 · 치우기)" aria-label="보관함">🗄</button>
           <button className="ibtn" style={{ position: "relative" }} onClick={() => setMenuOpen((v) => !v)} title="메뉴 펼치기/접기" aria-label="메뉴">{menuOpen ? "✕" : <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>}{!menuOpen && nagOn && <span className="ibdot" />}</button>
           {!menuOpen && storeUse && storeUse.pct >= 70 && <span className={"storegauge" + (storeUse.pct >= 85 ? " red" : " warn")} style={{ cursor: "pointer" }} onClick={() => setShowPan(true)} title="저장 공간이 차고 있어요 — 백업 후 불판 갈기를 고려하세요">💽 {Math.round(storeUse.pct)}%</span>}
           {menuOpen && <div className="hmenu-back" onClick={() => setMenuOpen(false)} />}
@@ -6177,9 +6233,9 @@ export default function MemoApp() {
       {stampFor && <StampPicker date={stampFor} current={ed.current?.querySelector(`.daybreak[data-date="${stampFor}"]`)?.getAttribute("data-stamp") || ""} stamps={stamps}
         onPick={(st) => { const db = ed.current?.querySelector(`.daybreak[data-date="${stampFor}"]`); if (db) { if (st) db.setAttribute("data-stamp", st); else db.removeAttribute("data-stamp"); } setStampFor(null); onInput(); }}
         onAdd={(st) => setStamps((o) => o.includes(st) ? o : [...o, st])} onRemove={(st) => setStamps((o) => o.filter((x) => x !== st))} onClose={() => setStampFor(null)} />}
-      {showSearch && <SearchModal otherTabs={tabs.list.filter((t) => t.id !== tabs.active)} onJumpTab={(tid, text) => { setShowSearch(false); switchTab(tid); setTimeout(() => { const key = (text || "").slice(0, 16); const tw = document.createTreeWalker(ed.current, NodeFilter.SHOW_TEXT); let n; while ((n = tw.nextNode())) if (key && (n.nodeValue || "").includes(key.slice(0, 8))) { jumpNode(n); break; } }, 150); }} ed={ed} hlMeta={hlMeta} people={people} archives={archives} loadArchive={loadArchive} hlNames={hlNames} onJump={(n) => { setShowSearch(false); setTimeout(() => jumpToNode(n), 30); }} onOpenArchive={(id) => { setShowSearch(false); openArchive(id); }} onClose={() => setShowSearch(false)} />}
-      {showPan && <PanCenter range={panRange()} chars={(ed.current?.innerText || "").length} storeUse={storeUse} lastBackup={lastBackup} archives={archives} onBackup={(r) => backupBundle(panBase(r))} onBackupNow={() => backupBundle()} onRollover={doRollover} onOpen={openArchive} onClose={() => setShowPan(false)} />}
-      {arcView && <ArchiveViewer arc={arcView} onImport={(html) => importFromArchive(html, arcView)} onClose={() => setArcView(null)} />}
+      {showSearch && <SearchModal otherTabs={tabs.list.filter((t) => t.id !== tabs.active)} onJumpTab={(tid, text) => { setShowSearch(false); switchTab(tid); setTimeout(() => { const key = (text || "").slice(0, 16); const tw = document.createTreeWalker(ed.current, NodeFilter.SHOW_TEXT); let n; while ((n = tw.nextNode())) if (key && (n.nodeValue || "").includes(key.slice(0, 8))) { jumpNode(n); break; } }, 150); }} ed={ed} hlMeta={hlMeta} people={people} archives={archives} loadArchive={loadArchive} hlNames={hlNames} onJump={(n) => { setShowSearch(false); setTimeout(() => jumpToNode(n), 30); }} onOpenArchive={(id, text) => { setShowSearch(false); openArchive(id, text); }} tabs={tabs.list} activeTab={tabs.active} onClose={() => setShowSearch(false)} />}
+      {showPan && <PanCenter range={panRange()} chars={(ed.current?.innerText || "").length} storeUse={storeUse} lastBackup={lastBackup} archives={archives} onBackup={(r) => backupBundle(panBase(r))} onBackupNow={() => backupBundle()} onRollover={doRollover} plan={showPan ? rollPlan() : null} tabs={tabs.list} activeTab={tabs.active} carryKinds={carryKinds} arcRemote={arcRemote} onSyncArc={syncArchives} onOpen={openArchive} onClose={() => setShowPan(false)} />}
+      {arcView && <ArchiveViewer arc={arcView} tabs={tabs.list} onImport={(html) => importFromArchive(html, arcView)} onClose={() => setArcView(null)} />}
       {showTrash && (
         <div className="overlay" onClick={() => setShowTrash(false)}>
           <div className="peditor" style={{ maxWidth: 520, width: "min(520px,95vw)" }} onClick={(e) => e.stopPropagation()}>
@@ -6383,7 +6439,9 @@ function StampPicker({ date, current, stamps, onPick, onAdd, onRemove, onClose }
 }
 
 // ── 검색 (결과 목록) ─────────────────────────────────────
-function SearchModal({ ed, hlMeta, people, archives, loadArchive, hlNames, otherTabs = [], onJumpTab, onJump, onOpenArchive, onClose }) {
+function SearchModal({ ed, hlMeta, people, archives, loadArchive, hlNames, otherTabs = [], onJumpTab, onJump, onOpenArchive, onClose, tabs = [], activeTab }) {
+  const [arcScope, setArcScope] = useState("all"); // all | mine
+  const arcLabel = (a) => { const t = tabs.find((x) => x.id === (a.tab || "t0")) || tabs[0]; return `🗄 ${t ? t.name : ""}`; };
   const [q, setQ] = useState("");
   const [tag, setTag] = useState(""); const [per, setPer] = useState(""); const [slot, setSlot] = useState("");
   const [from, setFrom] = useState(""); const [to, setTo] = useState("");
@@ -6408,15 +6466,15 @@ function SearchModal({ ed, hlMeta, people, archives, loadArchive, hlNames, other
       for (const a of archives) {
         const arc = await loadArchive(a.id); if (!arc) continue;
         const holder = document.createElement("div"); holder.innerHTML = arc.html || "";
-        const lines = collectLines(holder).map((l) => ({ ...l, src: "옛 불판", node: null, arc: a }));
-        const notes = Object.entries(arc.hlMeta || {}).map(([id, m]) => { const n = holder.querySelector(`[data-hl][data-id="${id}"]`); if (!n || !((m.note || "").trim() || (m.tags || []).length)) return null; return { text: `「${(n.textContent || "").trim()}」 ${m.note || ""}`.trim(), tags: m.tags || [], ltags: [], people: [], slots: [n.getAttribute("data-hl")], date: "", node: null, src: "옛 형광 메모", arc: a }; }).filter(Boolean);
+        const lines = collectLines(holder).map((l) => ({ ...l, src: arcLabel(a), node: null, arc: a }));
+        const notes = Object.entries(arc.hlMeta || {}).map(([id, m]) => { const n = holder.querySelector(`[data-hl][data-id="${id}"]`); if (!n || !((m.note || "").trim() || (m.tags || []).length)) return null; return { text: `「${(n.textContent || "").trim()}」 ${m.note || ""}`.trim(), tags: m.tags || [], ltags: [], people: [], slots: [n.getAttribute("data-hl")], date: "", node: null, arcLbl: true, src: "옛 형광 메모", arc: a }; }).filter(Boolean);
         out.push(...lines, ...notes);
       }
       if (alive) setArcData(out);
     })();
     return () => { alive = false; };
   }, [useArc, archives]); // eslint-disable-line
-  const pool = useArc && arcData ? [...live, ...arcData] : live;
+  const pool = useArc && arcData ? [...live, ...arcData.filter((l) => arcScope === "all" || (l.arc?.tab || "t0") === (activeTab || "t0"))] : live;
   const allTags = useMemo(() => [...new Set(pool.flatMap((l) => [...l.tags, ...(l.ltags || [])]))].sort(), [pool]);
   const allPeople = useMemo(() => [...new Set(pool.flatMap((l) => l.people))].sort(), [pool]);
   const pq = parseQuery(q);
@@ -6464,7 +6522,7 @@ function SearchModal({ ed, hlMeta, people, archives, loadArchive, hlNames, other
             <select className="pefield" value={slot} onChange={(e) => setSlot(e.target.value)}><option value="">형광 전체</option>{HL.map((h) => <option key={h} value={h}>{hlNames[h] || HL_NAME[h]}</option>)}</select>
             <input className="pefield" type="date" value={from} onChange={(e) => setFrom(e.target.value)} title="부터" />
             <input className="pefield" type="date" value={to} onChange={(e) => setTo(e.target.value)} title="까지" />
-            {archives.length > 0 && <label className="search-arc"><input type="checkbox" checked={useArc} onChange={(e) => setUseArc(e.target.checked)} /> 옛 불판{useArc && !arcData ? " (읽는 중…)" : ""}</label>}
+            {archives.length > 0 && <label className="search-arc"><input type="checkbox" checked={useArc} onChange={(e) => setUseArc(e.target.checked)} /> 🗄 보관함 포함{useArc && !arcData ? " (읽는 중…)" : ""}</label>}{archives.length > 0 && useArc && <button className={"chipbtn" + (arcScope === "mine" ? " on" : "")} style={{ fontSize: 11 }} onClick={() => setArcScope(arcScope === "mine" ? "all" : "mine")} title="보관함 중 지금 탭 계보만">{arcScope === "mine" ? "이 탭 계보만" : "모든 탭 보관분"}</button>}
           </div>
           <div className="digest-sum" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
             <span>{active ? `${results.length}건${results.length > shown.length ? ` (앞 ${shown.length}건 표시)` : ""}` : "검색어를 넣거나 거르기를 고르세요"}</span>
@@ -6472,7 +6530,7 @@ function SearchModal({ ed, hlMeta, people, archives, loadArchive, hlNames, other
           </div>
           <div className="search-list">
             {shown.map((l, i) => (
-              <div key={i} className="search-i" onClick={() => { if (l.arc) onOpenArchive(l.arc.id); else if (l.tab) onJumpTab?.(l.tab, l.text); else if (l.node) onJump(l.node); }}>
+              <div key={i} className="search-i" onClick={() => { if (l.arc) onOpenArchive(l.arc.id, l.text); else if (l.tab) onJumpTab?.(l.tab, l.text); else if (l.node) onJump(l.node); }}>
                 <div className="search-meta"><span>{l.date ? l.date.slice(5) : "—"}</span><span className={"search-src" + (l.arc ? " arc" : "")}>{l.src}{l.arc ? ` ${l.arc.start.slice(5)}~${l.arc.end.slice(5)}` : ""}</span>{[...l.tags, ...(l.ltags || [])].slice(0, 4).map((t, k) => <span key={k} className="search-tag">#{t}</span>)}</div>
                 <div className="search-t">{snip(l.text)}</div>
               </div>
@@ -6486,13 +6544,39 @@ function SearchModal({ ed, hlMeta, people, archives, loadArchive, hlNames, other
 }
 
 // ── 불판 센터 ──────────────────────────────────────────
-function PanCenter({ range, chars, storeUse, lastBackup, archives, onBackup, onBackupNow, onRollover, onOpen, onClose }) {
+function PanCenter({ range, chars, storeUse, lastBackup, archives, onBackup, onBackupNow, onRollover, onOpen, onClose, plan, tabs = [], activeTab, carryKinds = {}, arcRemote, onSyncArc }) {
   const [step, setStep] = useState(0); // 0 처음, 1 내보냄, 2 진행중
-  const big = chars > 300000 || (storeUse && storeUse.pct >= 70);
+  const big = chars > 60000 || (storeUse && storeUse.pct >= 70);
+  const [prep, setPrep] = useState(false);
+  const [o, setO] = useState(() => ({ pinned: true, wave: true, checks: { "": carryKinds[""] !== false, o: carryKinds.o !== false, buy: true }, recent: 0 }));
+  useEffect(() => { onSyncArc?.(); }, []); // eslint-disable-line
+  const tabName = (id) => { const t = tabs.find((x) => x.id === (id || "t0")) || tabs[0]; return t ? `${t.icon || ""} ${t.name}` : "탭"; };
+  const groups = (() => { const m = {}; archives.forEach((a) => { const k = a.tab || "t0"; (m[k] = m[k] || []).push(a); }); const ks = Object.keys(m).sort((a, b) => (a === activeTab ? -1 : b === activeTab ? 1 : tabs.findIndex((t) => t.id === a) - tabs.findIndex((t) => t.id === b))); return ks.map((k) => [k, m[k]]); })();
+  const secTitle = (sc) => (sc.hr.getAttribute("data-name") || "").trim() || "(이름 없는 구획)";
+  if (prep && plan) return (
+    <div className="overlay" onClick={onClose}>
+      <div className="peditor" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
+        <div className="pehead"><b>🗄 치우기 미리보기</b><span style={{ fontSize: 11, color: "var(--muted)" }}>{tabName(activeTab)} · {range.start} ~ {range.end}</span></div>
+        <div className="pebody">
+          <div className="tidy-sub">지금 불판 전체는 그대로 보관함에 들어가요(열람 전용 · 검색 가능). 새 불판에는 아래에서 고른 것만 이 순서로 따라와요.</div>
+          <div className="tidy-sec">
+            <label className="roll-o"><input type="checkbox" checked={o.pinned} onChange={(e) => setO({ ...o, pinned: e.target.checked })} /> <b>① 📌 고정 구획</b> <span className="tidy-sub">{plan.pinned.length}개</span></label>
+            {o.pinned && plan.pinned.length > 0 && <div className="roll-l">{plan.pinned.map((sc, i) => <span key={i}>{secTitle(sc)}</span>)}</div>}
+            <label className="roll-o"><input type="checkbox" checked={o.wave} onChange={(e) => setO({ ...o, wave: e.target.checked })} /> <b>② 〰 작업중 구획</b> <span className="tidy-sub">{plan.wave.length}개</span></label>
+            {o.wave && plan.wave.length > 0 && <div className="roll-l">{plan.wave.map((sc, i) => <span key={i}>{secTitle(sc)}</span>)}</div>}
+            <div className="roll-o"><b>③ 안 끝난 체크</b> {CK_KINDS.map(([k, g, n]) => <label key={k || "t"} className="roll-k"><input type="checkbox" checked={!!o.checks[k]} onChange={(e) => setO({ ...o, checks: { ...o.checks, [k]: e.target.checked } })} /> {g} {n} {plan.kinds[k]}</label>)}</div>
+            <div className="roll-o"><b>④ 최근 내용</b> <select className="pein" style={{ width: "auto" }} value={o.recent} onChange={(e) => setO({ ...o, recent: +e.target.value })}><option value={0}>안 남김</option><option value={1}>오늘</option><option value={3}>최근 3일</option><option value={7}>최근 7일</option><option value={14}>최근 14일</option></select> <span className="tidy-sub">날짜선부터 통째로</span></div>
+          </div>
+          <div className="tidy-sub">맨 위엔 지도(블럭·구획·태그·사람·형광 메모 목록)와 범례 블럭이 남아요. 실행취소 기록에도 직전 상태가 남아요.</div>
+        </div>
+        <div className="pefoot"><button className="gbtn" onClick={() => setPrep(false)}>뒤로</button><button className="gbtn primary" disabled={step === 2} onClick={async () => { setStep(2); const ok = await onRollover(o); if (ok) onClose(); else setStep(0); }}>🗄 치우기</button></div>
+      </div>
+    </div>
+  );
   return (
     <div className="overlay" onClick={onClose}>
       <div className="peditor" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
-        <div className="pehead"><b>🔥 불판</b><span style={{ fontSize: 11, color: "var(--muted)" }}>Mess는 파일로, meaning은 남긴다</span></div>
+        <div className="pehead"><b>🗄 보관함 · 불판</b><span style={{ fontSize: 11, color: "var(--muted)" }}>Mess는 보관함으로, meaning은 남긴다</span></div>
         <div className="pebody">
           <div className="tidy-sec">
             <div className="tidy-h">지금 불판</div>
@@ -6501,17 +6585,19 @@ function PanCenter({ range, chars, storeUse, lastBackup, archives, onBackup, onB
             <div style={{ marginTop: 6 }}><button className="gbtn" onClick={onBackupNow}>⤓ 백업 묶음 받기 (.json + .md)</button></div>
           </div>
           <div className="tidy-sec">
-            <div className="tidy-h">불판 갈기 {big && <span className="storegauge warn" style={{ marginLeft: 6 }}>갈 때가 됐어요</span>}</div>
-            <div className="tidy-sub">본문은 파일과 앱 안 보관함으로 보내고, 맨 위에 지도(블럭·구획·태그·사람·형광 메모)를 남겨요. 범례 블럭과 안 끝난 할 일은 새 불판으로 따라와요.</div>
-            <ol className="pan-steps">
-              <li className={step >= 1 ? "done" : ""}><button className="gbtn" onClick={async () => { if (await onBackup(range)) setStep(1); }}>① 내보내기</button> <span className="tidy-sub">MMM_pan_{range.start}_{range.end}</span></li>
-              <li><button className="gbtn primary" disabled={step < 1 || step === 2} onClick={async () => { setStep(2); const ok = await onRollover(); if (ok) onClose(); else setStep(1); }}>② 드라이브에 들어간 거 확인했어요 → 불판 갈기</button></li>
-            </ol>
+            <div className="tidy-h">치우기 {big && <span className="storegauge warn" style={{ marginLeft: 6 }}>치울 때가 됐어요</span>}</div>
+            <div className="tidy-sub">지금 불판은 통째로 보관함(열람 전용 · 검색됨)에 넣고, 고른 것만 새 불판으로 데려와요. 버리는 게 아니에요.</div>
+            <div className="pan-steps" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+              <button className="gbtn" onClick={async () => { if (await onBackup(range)) setStep(1); }}>{step >= 1 ? "✓ " : ""}파일로도 받아두기 (선택)</button>
+              <button className="gbtn primary" onClick={() => setPrep(true)}>🗄 치우기 미리보기…</button>
+            </div>
           </div>
           <div className="tidy-sec">
-            <div className="tidy-h">옛 불판 {archives.length}</div>
+            <div className="tidy-h">보관함 {archives.length} <span className="tidy-sub" style={{ fontWeight: 400 }}>{arcRemote === "ok" ? "☁ 폰·PC 같이 봄" : arcRemote === "no-table" ? "☁ 서버 칸 없음 — 이 기기에만" : arcRemote === "off" ? "이 기기에만 (동기화 꺼짐)" : ""}</span>{arcRemote === "no-table" && <button className="gbtn" style={{ fontSize: 11, marginLeft: 6 }} onClick={() => onSyncArc?.(true)}>표 만들었어요 · 다시 확인</button>}</div>
             {archives.length === 0 && <div className="tidy-e">아직 없어요</div>}
-            {archives.map((a) => <div key={a.id} className="digest-i"><span className="digest-m">🗂</span><span className="digest-t" style={{ cursor: "pointer" }} onClick={() => onOpen(a.id)}>{a.start} ~ {a.end}</span><span className="digest-c">{(a.chars || 0).toLocaleString()}자</span><button className="gbtn" style={{ fontSize: 11 }} onClick={() => onOpen(a.id)}>열기</button></div>)}
+            {groups.map(([k, L]) => <div key={k} className="arc-g"><div className="arc-gh">{tabName(k)} <span className="tidy-sub">{L.length}판</span></div>
+              {L.map((a, i) => <div key={a.id} className="digest-i"><span className="digest-m">{i === 0 ? "🗄" : "🗂"}</span><span className="digest-t" style={{ cursor: "pointer" }} onClick={() => onOpen(a.id)}>{a.start} ~ {a.end}</span><span className="digest-c">{(a.chars || 0).toLocaleString()}자{a.remote ? " · ☁" : ""}</span><button className="gbtn" style={{ fontSize: 11 }} onClick={() => onOpen(a.id)}>열기</button></div>)}
+            </div>)}
           </div>
         </div>
         <div className="pefoot"><button className="gbtn" onClick={onClose}>닫기</button></div>
@@ -6522,8 +6608,20 @@ function PanCenter({ range, chars, storeUse, lastBackup, archives, onBackup, onB
 
 // ── 옛 불판 보기 (읽기 전용) ────────────────────────────────
 // 한 번 탭: 요소(점선 사이) · 한 번 더: 구획(중요선·날짜선 사이) → 가져오기
-function ArchiveViewer({ arc, onImport, onClose }) {
+function ArchiveViewer({ arc, onImport, onClose, tabs = [] }) {
   const ref = useRef(null);
+  const [aq, setAq] = useState(""); const [hitN, setHitN] = useState(0);
+  const findIn = (key, nth = 0) => {
+    const root = ref.current; if (!root || !key) return 0; const k = key.toLowerCase(); const hits = [];
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n; while ((n = tw.nextNode())) { const v = (n.nodeValue || "").toLowerCase(); let i = v.indexOf(k); while (i >= 0) { hits.push([n, i]); i = v.indexOf(k, i + k.length); } }
+    if (!hits.length) return 0; const [hn, hi] = hits[((nth % hits.length) + hits.length) % hits.length];
+    let f = hn.parentElement; while (f && f !== root) { if (f.getAttribute?.("data-folded") === "1") f.setAttribute("data-folded", "0"); f = f.parentElement; }
+    const r = document.createRange(); r.setStart(hn, hi); r.setEnd(hn, Math.min(hn.nodeValue.length, hi + key.length)); const sl = window.getSelection(); sl.removeAllRanges(); sl.addRange(r);
+    try { (hn.parentElement).scrollIntoView({ block: "center" }); } catch {}
+    return hits.length;
+  };
+  useEffect(() => { if (!arc._focus) return; const t = setTimeout(() => { const key = arc._focus.replace(/\s+/g, " ").trim().slice(0, 24); if (!findIn(key)) findIn(key.slice(0, 10)); }, 80); return () => clearTimeout(t); }, [arc]); // eslint-disable-line
+  const tabT = tabs.find((x) => x.id === (arc.tab || "t0")) || tabs[0];
   const lastPick = useRef(null); // {range, mode, text}
   const [mode, setMode] = useState("");
   const inner = useMemo(() => { const t = document.createElement("div"); t.innerHTML = arc.html || ""; t.querySelectorAll(".sec-wrap").forEach((w) => { while (w.firstChild) w.parentNode.insertBefore(w.firstChild, w); w.remove(); }); t.querySelectorAll("[data-folded]").forEach((n) => n.removeAttribute("data-folded")); t.querySelectorAll(".blk-fold,.blk-gear").forEach((n) => n.remove()); return { __html: t.innerHTML }; }, [arc]);
@@ -6556,12 +6654,13 @@ function ArchiveViewer({ arc, onImport, onClose }) {
   return (
     <div className="overlay" onClick={onClose}>
       <div className="peditor" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 760, width: "94vw" }}>
-        <div className="pehead"><b>🗂 옛 불판 {arc.start} ~ {arc.end}</b><span style={{ fontSize: 11, color: "var(--muted)" }}>읽기 전용 · 고칠 건 가져와서</span></div>
+        <div className="pehead"><b>🗄 {tabT ? `${tabT.icon || ""} ${tabT.name} · ` : ""}{arc.start} ~ {arc.end}</b><span style={{ fontSize: 11, color: "var(--muted)" }}>열람 전용 · 고칠 건 꺼내와서</span></div>
+        <div className="arc-find"><input className="pein" value={aq} onChange={(e) => setAq(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const n = hitN + (e.shiftKey ? -1 : 1); setHitN(n); findIn(aq, n); } }} placeholder="이 보관분 안에서 찾기 (Enter: 다음)" aria-label="보관분 안에서 찾기" /><button className="gbtn" onClick={() => { const n = hitN + 1; setHitN(n); const c = findIn(aq, n); if (!c) setHitN(0); }}>찾기</button></div>
         <div className="tidy-sub" style={{ padding: "4px 14px" }}>한 번 탭: 요소 · 한 번 더 탭: 구획 · 드래그로 직접 골라도 돼요 {mode && <b> — {mode === "elem" ? "요소" : mode === "sec" ? "구획" : "직접 고른 부분"} 선택됨</b>}</div>
         <div ref={ref} className="editor arc-view" onClick={pick} dangerouslySetInnerHTML={inner} />
         <div className="pefoot">
           <button className="gbtn" onClick={onClose}>닫기</button>
-          <button className="gbtn primary" onClick={take}>↻ 지금 불판으로 가져오기</button>
+          <button className="gbtn primary" onClick={take}>↩ 지금 불판으로 꺼내오기</button>
         </div>
       </div>
     </div>
@@ -8941,6 +9040,15 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .sv-frow::-webkit-scrollbar{ display:none; }
 .sv-frow > *{ flex:0 0 auto; }
 .sv-keys.more{ flex-wrap:wrap; max-height:18vh; overflow-y:auto; }
+.roll-o{ display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:6px 0; border-top:1px dashed var(--line); }
+.roll-o:first-child{ border-top:0; }
+.roll-k{ font-size:12px; display:inline-flex; gap:3px; align-items:center; }
+.roll-l{ display:flex; flex-wrap:wrap; gap:4px; padding:0 0 4px 24px; }
+.roll-l span{ font-size:11.5px; background:var(--chip-bg); border-radius:6px; padding:1px 6px; }
+.arc-g{ margin-top:6px; }
+.arc-gh{ font-size:12px; font-weight:700; margin:4px 0 2px; }
+.arc-find{ display:flex; gap:6px; padding:4px 14px; }
+.arc-find .gbtn{ white-space:nowrap; flex:0 0 auto; }
 .chipbtn.on.ex{ background:#B0484E; border-color:#B0484E; color:#fff; }
 .sv-mode{ display:inline-flex; gap:2px; }
 .sv-fsum{ flex-basis:100%; display:flex; gap:4px; overflow-x:auto; scrollbar-width:none; }
