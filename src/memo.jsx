@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.52.2"; // 업데이트마다 올림
+const VERSION = "0.53.0"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -220,6 +220,8 @@ async function fetchSocial(url0) {
 const CK_KINDS = [["", "☐", "할 일"], ["buy", "◇", "살 것"], ["o", "○", "동그라미"]];
 const ckGlyph = (k, done, moved, drop) => drop ? "✕" : k === "buy" ? (done ? "◆" : "◇") : k === "o" ? (done ? "●" : moved ? "▷" : "○") : done ? "☑" : moved ? "▷" : "☐";
 const ckMark = { buy: "◇", o: "○" };
+// 판 이름: 탭이름_YYMMDD (시작 날짜)
+const boardName = (tabName, start) => `${tabName || "판"}_${String(start || "").replace(/\D/g, "").slice(2, 8)}`;
 const moodAt = (ts) => { const t = String(ts || ""); return t.length >= 16 ? `<span class="mood-at">${t.slice(5, 10)} ${t.slice(11, 16)}</span>` : ""; };
 const isMMMText = (t) => /⟦|◷|<!-- MMM:meta|\[!quote\]|\[[ x>-]\]\{/.test(t || "");
 const plainRules = (t) => isMMMText(t) ? t : (t || "").replace(/(^|\n)[ \t]*(?:-{3,}|\*{3,}|_{3,}|={3,}|(?:- ){2,}-|(?:\* ){2,}\*)[ \t]*(?=\n|$)/g, "$1───────");
@@ -4327,7 +4329,32 @@ export default function MemoApp() {
     root.querySelectorAll('[data-anchor="mood"][data-id]').forEach((n) => { const id = n.getAttribute("data-id"); const l = n.getAttribute("data-label") || ""; const dy = moodMeta[id]?.diary || ""; const tk = noteTokens(l + " " + dy); [...new Set(tk.tags)].forEach((tg) => out.push({ id, type: "tag", label: tg, order: "☺", note: (l + (dy ? " · " + dy : "")).replace(/\s+/g, " ").slice(0, 80), src: "무드" })); [...new Set(tk.ppl)].forEach((pp) => out.push({ id, type: "person", label: pp, order: "☺", note: (l + (dy ? " · " + dy : "")).replace(/\s+/g, " ").slice(0, 80), src: "무드" })); });
     return out;
   })();
-  const tagList = (() => { const m = {}; [...index.filter((a) => a.type === "tag"), ...noteTagItems.filter((a) => a.type === "tag")].forEach((a) => (m[a.label] = (m[a.label] || 0) + 1)); return Object.entries(m); })();
+  // 지난 판 보기(본문 자리에서 열람 전용) · 판 이름 · 탭 안 태그 합산
+  const [arcMain, setArcMain] = useState(null);
+  const [curStart, setCurStart] = useState("");
+  const [panOpen, setPanOpen] = useState(false);
+  const tabNameOf = (id) => (tabs.list.find((t) => t.id === (id || "t0")) || tabs.list[0] || {}).name || "판";
+  const lineage = archives.filter((a) => (a.tab || "t0") === tabs.active);
+  const boardOf = (a) => boardName(tabNameOf(a.tab), a.start);
+  const curBoard = boardName(tabNameOf(tabs.active), curStart);
+  useEffect(() => { if (!ready || !ed.current) return; const t = setTimeout(() => { try { let st = ""; try { st = localStorage.getItem("mmm:boardStart:" + tabs.active) || ""; } catch {} setCurStart(st || panRange().start); } catch {} }, 300); return () => clearTimeout(t); }, [ready, tabs.active]); // eslint-disable-line
+  useEffect(() => { if (arcMain && (arcMain.tab || "t0") !== tabs.active) setArcMain(null); }, [tabs.active]); // eslint-disable-line
+  const arcCache = useRef(new Map());
+  const [arcTags, setArcTags] = useState({}); // label → [{arc, text, when}]
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const out = {}; const idx = tabs.list.findIndex((t) => t.id === tabs.active);
+      for (const a of lineage) {
+        let lines = arcCache.current.get(a.id);
+        if (!lines) { const arc = await loadArchive(a.id); if (!arc) continue; const h = document.createElement("div"); h.innerHTML = arc.html || ""; h.querySelectorAll('[data-anchor="block"][data-label^="🗺"]').forEach((b) => b.remove()); h.querySelectorAll('[data-anchor="tag"][data-lv]').forEach((c) => { const lv = +c.getAttribute("data-lv"); if (lv > 1 && !(idx === lv - 1 || (idx === 0 && scopedMainRef.current))) c.remove(); }); lines = collectLines(h).filter((l) => l.text.trim() && (l.tags || []).length).map((l) => ({ tags: [...new Set(l.tags)], text: l.text.trim(), when: l.date || "" })); arcCache.current.set(a.id, lines); }
+        lines.forEach((l) => l.tags.forEach((t) => { (out[t] = out[t] || []).push({ arc: a, text: l.text, when: l.when }); }));
+      }
+      if (alive) setArcTags(out);
+    })();
+    return () => { alive = false; };
+  }, [archives, tabs.active, scopedMain]); // eslint-disable-line
+  const tagList = (() => { const m = {}; [...index.filter((a) => a.type === "tag"), ...noteTagItems.filter((a) => a.type === "tag")].forEach((a) => (m[a.label] = (m[a.label] || 0) + 1)); Object.entries(arcTags).forEach(([l, L]) => { m[l] = (m[l] || 0) + L.length; }); return Object.entries(m).sort((a, b) => b[1] - a[1]); })();
   const tagListAll = tagList;
   ALL_TAGS = tagList.filter(([l]) => visTab(tagMeta[l]?.vis)).map(([l]) => l);
   const personMentions = (() => { const m = {}; index.filter((a) => a.type === "person").forEach((a) => (m[a.label] = (m[a.label] || 0) + 1)); return m; })();
@@ -4651,7 +4678,8 @@ export default function MemoApp() {
     setSnaps([]); saveSnaps([]);
     lastSnapshot.current = ed.current.innerHTML;
     onInput();
-    flash("치웠어요 · 지난 내용은 🗄 보관함에 있어요");
+    try { localStorage.setItem("mmm:boardStart:" + (tabsRef.current?.active || "t0"), dayKey().replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3")); } catch {} setCurStart(dayKey().replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3"));
+    flash("치웠어요 · 지난 판은 오른쪽 위 판 칸에서 언제든 볼 수 있어요");
     return true;
   };
   // 주사위: 바로 위 1~N 번호 줄이 있으면 뽑힌 선택지를 칩에 이어 보여줌
@@ -4917,7 +4945,8 @@ export default function MemoApp() {
   };
   const openArchive = async (id, focus) => {
     const arc = await loadArchive(id); if (!arc) { flash("보관분을 못 찾았어요 (다른 기기 것이면 ☁ 로그인 확인)"); return; }
-    setArcView({ ...arc, _focus: focus || "" });
+    if ((arc.tab || "t0") === (tabsRef.current?.active || "t0")) { setArcMain({ ...arc, _focus: focus || "", _k: Date.now() }); setPanOpen(false); setShowPan(false); }
+    else setArcView({ ...arc, _focus: focus || "" });
   };
   // 옛 불판의 구간을 지금 불판 끝으로 가져옴 (↻ 수정함 표시와 함께) — 옛 불판은 그대로
   const importFromArchive = (html, arc) => {
@@ -5532,6 +5561,15 @@ export default function MemoApp() {
           </svg>
         </button>
         <div className="tabseg">{tabs.list.map((t) => <button key={t.id} className={"tseg" + (t.id === tabs.active ? " on" : "")} onClick={() => switchTab(t.id)} onContextMenu={(e) => { e.preventDefault(); tabMenu(t.id); }} onDoubleClick={() => tabMenu(t.id)} title={`${t.icon} ${t.name} · 길게/두 번 누르면 이름·순서·삭제`}>{t.name}</button>)}<button className="tseg add" onClick={addTab} title="탭 추가" aria-label="탭 추가">＋</button></div>
+        {lineage.length > 0 && <div className="panseg">
+          <button className={"pseg" + (!arcMain ? " on" : "")} onClick={() => setArcMain(null)} title="지금 판 (쓰기)">● {curBoard}</button>
+          <button className={"pseg" + (arcMain ? " on old" : "")} onClick={() => setPanOpen((v) => !v)} title="지난 판 보기 (열람 전용)" aria-expanded={panOpen}>{arcMain ? `🗄 ${boardOf(arcMain)}` : `🗄 지난 판 ${lineage.length}`} ▾</button>
+          {panOpen && <div className="pan-drop" onClick={(e) => e.stopPropagation()}>
+            <button className={"pan-di" + (!arcMain ? " on" : "")} onClick={() => { setArcMain(null); setPanOpen(false); }}>● {curBoard} <span className="tidy-sub">지금 판 · 쓰기</span></button>
+            {lineage.map((a, i) => <button key={a.id} className={"pan-di old" + (arcMain?.id === a.id ? " on" : "")} onClick={() => openArchive(a.id)}>🗄 {boardOf(a)} <span className="tidy-sub">#{lineage.length - i} · {a.start} ~ {a.end} · {(a.chars || 0).toLocaleString()}자</span></button>)}
+            <button className="pan-di" onClick={() => { setPanOpen(false); setShowPan(true); }}>⚙ 보관함 · 치우기…</button>
+          </div>}
+        </div>}
         <div style={ST.hBtns}>
           <div className={"palseg" + (menuOpen ? " palopen" : "")}>
             {[["pastel", ["#FFF176", "#A7E8F0", "#C5E886", "#F3B0D4", "#FFCBA4"]], ["legacy", ["#FFFF00", "#00FFFF", "#00FF00", "#F050C0", "#FF9838"]]].map(([key, cols]) => (
@@ -5815,9 +5853,10 @@ export default function MemoApp() {
             <button className="pinbar-h" onClick={() => setPinOpen(!pinOpen)} aria-expanded={pinOpen}>📌 고정 {pins.length}개 <span className="pinbar-t">{pinOpen ? "접기 ▴" : pins.map((p) => p.name).join(" · ") + " ▾"}</span></button>
             {pinOpen && <div className="pinbar-l">{pins.map((p) => <div key={p.i} className="pincard"><button className="pincard-h" onClick={() => { const h = pinEls.current[p.i]; if (h?.isConnected) jumpNode(h); }} title="그 자리로 가서 고치기"><b>{p.name}</b>{p.time && <span className="pincard-m">{p.time.slice(5, 16)}</span>}{p.tags.map((t) => <span key={t} className="pincard-m">#{t}</span>)}<span className="pincard-go">↘</span></button>{p.body && <div className="pincard-b">{p.body.split("\n").slice(0, 6).map((ln, k) => <div key={k}>{ln || "\u00a0"}</div>)}</div>}</div>)}</div>}
           </div>}
-          {viewMode !== "flow" && ready && <SectionView viewOnly={viewOnly} hlMeta={hlMeta} foldWrap={foldWrap} ed={ed} mode={viewMode} onMode={setViewMode} onEdited={() => { onInput(); }} onGo={(n) => { setViewMode("flow"); setTimeout(() => { if (n?.isConnected) jumpNode(n); }, 80); }} />}
+          {viewMode !== "flow" && ready && !arcMain && <SectionView viewOnly={viewOnly} hlMeta={hlMeta} foldWrap={foldWrap} ed={ed} mode={viewMode} onMode={setViewMode} onEdited={() => { onInput(); }} onGo={(n) => { setViewMode("flow"); setTimeout(() => { if (n?.isConnected) jumpNode(n); }, 80); }} />}
           <div ref={bandsRef} className="secbands" aria-hidden="true" style={viewMode !== "flow" ? { display: "none" } : null} />
-          <div ref={ed} className={"editor" + (viewOnly ? " view-only" : "") + (viewMode !== "flow" ? " ed-away" : "")} contentEditable={!viewOnly} suppressContentEditableWarning
+          {arcMain && <ArchiveViewer inline key={arcMain._k} arc={arcMain} tabs={tabs.list} board={boardOf(arcMain)} onImport={(html) => { importFromArchive(html, arcMain); setArcMain(null); }} onClose={() => setArcMain(null)} />}
+          <div ref={ed} className={"editor" + (viewOnly ? " view-only" : "") + (viewMode !== "flow" || arcMain ? " ed-away" : "")} contentEditable={!viewOnly} suppressContentEditableWarning
             onInput={onInput} onKeyDown={onEditorKeyDown} onBeforeInput={onBeforeInput} onKeyUp={rememberSel} onMouseDown={(e) => { if (e.target.closest?.('[data-anchor="check"]')) e.preventDefault(); }} onMouseUp={(e) => { if (e.target.closest?.('[data-anchor="check"]')) return; rememberSel(e); }} onClick={onEditorClick} onPaste={onPaste} onCopy={(e) => onCopyCut(e, false)} onCut={(e) => onCopyCut(e, true)} onScroll={onEditorScroll}
             onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
             style={{ touchAction: "manipulation" }}
@@ -5901,7 +5940,7 @@ export default function MemoApp() {
                           <button className="tfbtn" title={`#${label} 모아서 내보내기`} aria-label={`#${label} 내보내기`} onClick={() => openTagExport([label])}>⤓</button>
                           <button className={"tfbtn" + (tagFilter[label] ? " " + tagFilter[label] : "")} title="보기 → 숨김 → 이것만" onClick={() => cycleTF(label)}>{tagFilter[label] === "hide" ? "⊘" : tagFilter[label] === "only" ? "◉" : "👁"}</button>
                           <button className="taglabel" style={{ background: bg, color: fg }} onClick={() => setExpanded((e) => ({ ...e, [key]: !e[key] }))}>
-                            <span className="tgcaret">{open ? "▼" : "▶"}</span># {label} <span className="tct">{count}</span>
+                            <span className="tgcaret">{open ? "▼" : "▶"}</span># {label} <span className="tct" title={arcTags[label] ? `지금 판 ${count - arcTags[label].length} + 지난 판 ${arcTags[label].length}` : ""}>{count}</span>
                           </button>
                           <button className="tagmore" onClick={() => setCollect({ type: "tag", label })} title="청크 리스트(저장·복사)">⋯</button>
                         </div>
@@ -5913,9 +5952,16 @@ export default function MemoApp() {
                               ))}</div>
                             )}
                             {items.map((a) => (
-                              <button key={a.id} className="taginner-i" onClick={() => jump(a.id)}>
+                              <button key={a.id} className="taginner-i brd-now" onClick={() => { if (arcMain) setArcMain(null); setTimeout(() => jump(a.id), arcMain ? 60 : 0); }}>
+                                <span className="brd-tag now">● {curBoard}</span>
                                 <span className="colnum">#{a.order}</span>
                                 <span className="taginner-ctx">{(a.type === "tag" || a.type === "person") ? (a.context || a.note || a.snippet) : (a.note || a.context || a.snippet)}{a.blockLabel && <span className="colblk"> ▤{a.blockLabel}</span>}{a.co?.length > 0 && <span className="tagco">{a.co.map((t) => "#" + t).join(" ")}</span>}{a.when && <span className="tagwhen">{a.when}</span>}</span>
+                              </button>
+                            ))}
+                            {(arcTags[label] || []).map((x, i) => (
+                              <button key={"arc" + i} className="taginner-i brd-old" onClick={() => openArchive(x.arc.id, x.text)}>
+                                <span className="brd-tag old">🗄 {boardOf(x.arc)}</span>
+                                <span className="taginner-ctx">{x.text}{x.when && <span className="tagwhen">{x.when}</span>}</span>
                               </button>
                             ))}
                           </div>
@@ -6228,7 +6274,7 @@ export default function MemoApp() {
 
       {moodEditor && <MoodEditor init={moodEditor} tags={tagList.map(([t]) => t)} people={people} onInsert={insertMood} onCancel={() => setMoodEditor(null)} />}
       {showCal && <Calendar onToggleCk={(id) => { const el = id && ed.current?.querySelector(`[data-anchor="check"][data-id="${id}"]`); if (el) toggleCheck(el); }} month={calMonth} setMonth={setCalMonth} moodsByDay={moodsByDay} tsList={index.filter((a) => a.type === "ts" && a.role !== "close")} moodMeta={moodMeta} blockList={index.filter((a) => a.type === "block")} periodList={index.filter((a) => a.type === "period")} checkList={index.filter((a) => a.type === "check")} schedList={showCal ? collectSchedsAll() : []} onJumpNode={(it) => { setShowCal(false); setTimeout(() => jumpSched(it), 30); }} ed={ed} onJump={(id) => { jump(id); setShowCal(false); }} onClose={() => setShowCal(false)} />}
-      {showDigest && <DigestModal archives={archives} loadArchive={loadArchive} onOpenArchive={(id, text) => { setShowDigest(false); openArchive(id, text); }} tabs={tabs.list} activeTab={tabs.active} onJumpNode={(n) => { setShowDigest(false); setTimeout(() => { if (n?.isConnected) jumpNode(n); }, 80); }} key={digestKey} initialTags={digestTags} index={index} ed={ed} moodMeta={moodMeta} bookmarkMeta={bookmarkMeta} hlMeta={hlMeta} blockMeta={blockMeta} hlNames={hlNames} onRenameHl={(slot, name) => setHlNames((o) => { const n = { ...o }; if (name) n[slot] = name; else delete n[slot]; return n; })} initialTab={digestTab} initialRange={digestRange} onMigrate={migrateChecks} onDrop={(ids) => { setShowDigest(false); setTimeout(() => dropChecks(ids), 50); }} onGatherBuy={() => { setShowDigest(false); setTimeout(gatherBuy, 50); }} onClearBought={() => { setShowDigest(false); setTimeout(clearBought, 50); }} onJump={(id) => { setShowDigest(false); jump(id); }} onHlTidy={(mode) => setHlTidy({ mode, text: exportHlTidy() })} onRecolorHl={(id, slot) => { ed.current?.querySelectorAll(`[data-hl][data-id="${id}"]`).forEach((x) => x.setAttribute("data-hl", slot)); onInput(); flash("색 바꿈"); }} onEditHl={(id) => openHlEditor(id)} onJumpHl={jumpHighlight} onOpenLink={(u) => window.open(u, "_blank", "noopener")} onClose={() => setShowDigest(false)} />}
+      {showDigest && <DigestModal curBoard={curBoard} archives={archives} loadArchive={loadArchive} onOpenArchive={(id, text) => { setShowDigest(false); openArchive(id, text); }} tabs={tabs.list} activeTab={tabs.active} onJumpNode={(n) => { setShowDigest(false); setTimeout(() => { if (n?.isConnected) jumpNode(n); }, 80); }} key={digestKey} initialTags={digestTags} index={index} ed={ed} moodMeta={moodMeta} bookmarkMeta={bookmarkMeta} hlMeta={hlMeta} blockMeta={blockMeta} hlNames={hlNames} onRenameHl={(slot, name) => setHlNames((o) => { const n = { ...o }; if (name) n[slot] = name; else delete n[slot]; return n; })} initialTab={digestTab} initialRange={digestRange} onMigrate={migrateChecks} onDrop={(ids) => { setShowDigest(false); setTimeout(() => dropChecks(ids), 50); }} onGatherBuy={() => { setShowDigest(false); setTimeout(gatherBuy, 50); }} onClearBought={() => { setShowDigest(false); setTimeout(clearBought, 50); }} onJump={(id) => { setShowDigest(false); jump(id); }} onHlTidy={(mode) => setHlTidy({ mode, text: exportHlTidy() })} onRecolorHl={(id, slot) => { ed.current?.querySelectorAll(`[data-hl][data-id="${id}"]`).forEach((x) => x.setAttribute("data-hl", slot)); onInput(); flash("색 바꿈"); }} onEditHl={(id) => openHlEditor(id)} onJumpHl={jumpHighlight} onOpenLink={(u) => window.open(u, "_blank", "noopener")} onClose={() => setShowDigest(false)} />}
       {hlEditor && <HlEditor data={hlEditor} hlNames={hlNames} onSave={saveHl} onCancel={() => setHlEditor(null)} onReselect={(d) => { saveHl({ ...d, slot: undefined }); const el = ed.current?.querySelector(`[data-hl][data-id="${d.id}"]`); setReselectHl({ id: d.id, slot: el?.getAttribute("data-hl") || "h1", text: (el?.textContent || "").slice(0, 20) }); setHlEditor(null); flash("새 범위를 드래그하고 확인을 누르세요"); }} />}
       {personEditor && <PersonEditor person={personEditor} tabs={tabs.list} onSave={savePerson} onCancel={() => setPersonEditor(null)} />}
       {printMode && <div className="print-exit"><span>인쇄 모드 · 다 됐으면</span><button className="gbtn" onClick={() => { try { window.print(); } catch {} }}>🖨 다시</button><button className="gbtn primary" onClick={endPrint}>✕ 인쇄 끝내기</button></div>}
@@ -6444,7 +6490,7 @@ function StampPicker({ date, current, stamps, onPick, onAdd, onRemove, onClose }
 // ── 검색 (결과 목록) ─────────────────────────────────────
 function SearchModal({ ed, hlMeta, people, archives, loadArchive, hlNames, otherTabs = [], onJumpTab, onJump, onOpenArchive, onClose, tabs = [], activeTab }) {
   const [arcScope, setArcScope] = useState("all"); // all | mine
-  const arcLabel = (a) => { const t = tabs.find((x) => x.id === (a.tab || "t0")) || tabs[0]; return `🗄 ${t ? t.name : ""}`; };
+  const arcLabel = (a) => { const t = tabs.find((x) => x.id === (a.tab || "t0")) || tabs[0]; return `🗄 ${boardName(t?.name, a.start)}`; };
   const [q, setQ] = useState("");
   const [tag, setTag] = useState(""); const [per, setPer] = useState(""); const [slot, setSlot] = useState("");
   const [from, setFrom] = useState(""); const [to, setTo] = useState("");
@@ -6611,7 +6657,7 @@ function PanCenter({ range, chars, storeUse, lastBackup, archives, onBackup, onB
 
 // ── 옛 불판 보기 (읽기 전용) ────────────────────────────────
 // 한 번 탭: 요소(점선 사이) · 한 번 더: 구획(중요선·날짜선 사이) → 가져오기
-function ArchiveViewer({ arc, onImport, onClose, tabs = [] }) {
+function ArchiveViewer({ arc, onImport, onClose, tabs = [], inline, board }) {
   const ref = useRef(null);
   const [aq, setAq] = useState(""); const [hitN, setHitN] = useState(0);
   const findIn = (key, nth = 0) => {
@@ -6654,6 +6700,21 @@ function ArchiveViewer({ arc, onImport, onClose, tabs = [] }) {
     const h = document.createElement("div"); h.appendChild(sel.getRangeAt(0).cloneContents());
     onImport(h.innerHTML);
   };
+  const copySel = () => { const sel = window.getSelection(); const t = sel && !sel.isCollapsed && ref.current?.contains(sel.anchorNode) ? sel.toString() : ref.current?.innerText || ""; try { navigator.clipboard.writeText(t); } catch {} setCopied(true); setTimeout(() => setCopied(false), 1200); };
+  const [copied, setCopied] = useState(false);
+  if (inline) return (
+    <div className="arc-inline">
+      <div className="arc-ibar app-chrome">
+        <b>🗄 {board}</b><span className="tidy-sub">{arc.start} ~ {arc.end} · 보기 전용</span>
+        <input className="pein" value={aq} onChange={(e) => setAq(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const n = hitN + (e.shiftKey ? -1 : 1); setHitN(n); findIn(aq, n); } }} placeholder="이 판에서 찾기" aria-label="이 판에서 찾기" />
+        <button className="gbtn" onClick={copySel} title="고른 부분(없으면 전체) 복사">{copied ? "복사됨 ✓" : "⧉ 복사"}</button>
+        <button className="gbtn" onClick={take} title="고른 부분을 지금 판 끝으로">↩ 꺼내오기</button>
+        <button className="gbtn primary" onClick={onClose}>● 지금 판으로</button>
+      </div>
+      <div className="tidy-sub" style={{ padding: "2px 4px" }}>한 번 탭: 요소 · 한 번 더: 구획 · 드래그로 직접 · {mode ? (mode === "elem" ? "요소 선택됨" : mode === "sec" ? "구획 선택됨" : "직접 고름") : ""}</div>
+      <div ref={ref} className="editor arc-view" onClick={pick} dangerouslySetInnerHTML={inner} />
+    </div>
+  );
   return (
     <div className="overlay" onClick={onClose}>
       <div className="peditor" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 760, width: "94vw" }}>
@@ -7590,7 +7651,7 @@ function MoodEditor({ init, tags = [], people = [], onInsert, onCancel }) {
 
 // ── 캘린더 ───────────────────────────────────────────────
 // ── 갈무리 허브 (기간별 · 색별) ──────────────────────────
-function DigestModal({ archives = [], loadArchive, onOpenArchive, tabs = [], activeTab, onJumpNode, initialTags, index, ed, moodMeta, bookmarkMeta, hlMeta, blockMeta, hlNames = {}, onRenameHl, onRecolorHl, onEditHl, onHlTidy, initialTab, initialRange, onMigrate, onDrop, onGatherBuy, onClearBought, onJump, onJumpHl, onOpenLink, onClose }) {
+function DigestModal({ archives = [], loadArchive, onOpenArchive, tabs = [], activeTab, curBoard = "", onJumpNode, initialTags, index, ed, moodMeta, bookmarkMeta, hlMeta, blockMeta, hlNames = {}, onRenameHl, onRecolorHl, onEditHl, onHlTidy, initialTab, initialRange, onMigrate, onDrop, onGatherBuy, onClearBought, onJump, onJumpHl, onOpenLink, onClose }) {
   const [tab, setTab] = useState(initialTab || "period");
   const [range, setRange] = useState(initialRange || "7"); // today | 7 | 30 | all | month | custom
   const [fTags, setFTags] = useState([]); // 선택된 필터 ["tag:라벨","person:라벨"]
@@ -7609,7 +7670,7 @@ function DigestModal({ archives = [], loadArchive, onOpenArchive, tabs = [], act
   const setCkShow = (k) => { const n = { ...ckShow, [k]: !ckShow[k] }; setCkShow0(n); try { localStorage.setItem("mmm:ckShow", JSON.stringify(n)); } catch {} };
   // 태그 내보내기
   // 보관함 포함 태그 모아보기
-  const [tgArc, setTgArc0] = useState(() => { try { return localStorage.getItem("mmm:tgArc") === "1"; } catch { return false; } });
+  const [tgArc, setTgArc0] = useState(() => { try { return localStorage.getItem("mmm:tgArc") !== "0"; } catch { return true; } });
   const setTgArc = (v) => { setTgArc0(v); try { localStorage.setItem("mmm:tgArc", v ? "1" : "0"); } catch {} };
   const [tgArcAll, setTgArcAll] = useState(false);
   const [arcLines, setArcLines] = useState(null);
@@ -7945,8 +8006,8 @@ function DigestModal({ archives = [], loadArchive, onOpenArchive, tabs = [], act
           const keysAll = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]);
           const hasT = (l, t) => (t[0] === "@" ? (l.people || []).includes(t.slice(1)) : (l.tags || []).includes(t) || (l.ltags || []).includes(t));
           const secOf = (n) => { if (!n) return null; let top = n; while (top.parentNode && top.parentNode !== root) top = top.parentNode; let a = top; while (a.previousSibling && !(a.previousSibling.nodeType === 1 && (a.previousSibling.classList?.contains("hr-divider") || a.previousSibling.classList?.contains("daybreak")))) a = a.previousSibling; const head = a.previousSibling || null; const box = document.createElement("div"); for (let x = a; x && !(x.nodeType === 1 && x !== a && (x.classList?.contains("hr-divider") || x.classList?.contains("daybreak"))); x = x.nextSibling) box.appendChild(x.cloneNode(true)); return { head, box }; };
-          const arcRow = (l) => ({ title: `🗄 ${String(l.arc.start).slice(5)}~${String(l.arc.end).slice(5)}${l.date ? " · " + l.date : ""}`, text: l.text.trim().replace(/^[•◦▪▫‣▍]\s*/, ""), node: null, arc: l.arc });
-          const groupOf = (t) => { const hit = L0.filter((l) => hasT(l, t)); const ahit = AL.filter((l) => hasT(l, t)).map(arcRow); if (tgScope === "line") return [...hit.map((l) => ({ title: l.date || "", text: l.text.trim().replace(/^[•◦▪▫‣▍]\s*/, ""), node: l.node })), ...ahit]; return [...groupOfSec(t, hit), ...ahit]; };
+          const arcRow = (l) => ({ title: `🗄 ${boardName((tabs.find((t) => t.id === (l.arc.tab || "t0")) || tabs[0] || {}).name, l.arc.start)}${l.date ? " · " + l.date : ""}`, text: l.text.trim().replace(/^[•◦▪▫‣▍]\s*/, ""), node: null, arc: l.arc });
+          const groupOf = (t) => { const hit = L0.filter((l) => hasT(l, t)); const ahit = AL.filter((l) => hasT(l, t)).map(arcRow); if (tgScope === "line") return [...hit.map((l) => ({ title: `● ${curBoard}${l.date ? " · " + l.date : ""}`, text: l.text.trim().replace(/^[•◦▪▫‣▍]\s*/, ""), node: l.node })), ...ahit]; return [...groupOfSec(t, hit), ...ahit]; };
           const groupOfSec = (t, hit) => { const seen = new Map(); hit.forEach((l) => { const s0 = secOf(l.node); if (!s0) return; const key = s0.head || "top"; if (seen.has(key)) return; const nm = s0.head?.getAttribute?.("data-name") || ""; const tm = s0.head?.getAttribute?.("data-time") || l.date || ""; seen.set(key, { title: [s0.head?.getAttribute?.("data-no") ? "№" + s0.head.getAttribute("data-no") : "", nm, tm.slice(0, 16)].filter(Boolean).join(" · "), text: cleanExportText(s0.box, hlMeta || {}, false, { chips: true }).replace(/\n{3,}/g, "\n\n").trim(), node: l.node }); }); return [...seen.values()]; };
           const keys = tgSel.length ? keysAll.filter((t) => tgSel.includes(t)) : keysAll;
           const groups = keys.map((t) => ({ t, items: groupOf(t) })).filter((g) => g.items.length);
@@ -9065,7 +9126,23 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .roll-l{ display:flex; flex-wrap:wrap; gap:4px; padding:0 0 4px 24px; }
 .roll-l span{ font-size:11.5px; background:var(--chip-bg); border-radius:6px; padding:1px 6px; }
 .arc-g{ margin-top:6px; }
-.digest-irow.from-arc .digest-i{ opacity:.85; border-left:2px dashed var(--line); }
+.panseg{ display:flex; gap:2px; align-items:center; position:relative; margin-left:auto; margin-right:6px; background:var(--bar2); border-radius:10px; padding:2px; max-width:46vw; }
+.pseg{ border:0; background:transparent; border-radius:8px; padding:3px 8px; font-size:12px; color:var(--muted); white-space:nowrap; cursor:pointer; overflow:hidden; text-overflow:ellipsis; max-width:24vw; }
+.pseg.on{ background:var(--paper); color:var(--ink); box-shadow:0 1px 2px rgba(0,0,0,.08); }
+.pseg.on.old{ color:#7A6A3A; background:#F6EFD9; }
+.pan-drop{ position:absolute; right:0; top:calc(100% + 4px); z-index:80; background:var(--paper); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(20,25,37,.16); padding:4px; min-width:260px; max-height:60vh; overflow-y:auto; display:flex; flex-direction:column; }
+.pan-di{ text-align:left; border:0; background:transparent; padding:7px 10px; border-radius:7px; font-size:13px; cursor:pointer; display:flex; flex-direction:column; gap:1px; }
+.pan-di:hover, .pan-di.on{ background:var(--bar2); }
+.pan-di.old{ color:#6B5D33; }
+.arc-inline{ border:2px dashed #D9C98F; border-radius:10px; padding:4px 10px 10px; background:color-mix(in srgb, #F6EFD9 45%, var(--paper)); }
+.arc-ibar{ position:sticky; top:0; z-index:5; display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:6px 0; background:inherit; }
+.arc-ibar .pein{ flex:1 1 140px; min-width:120px; }
+.brd-tag{ font-size:10.5px; border-radius:5px; padding:0 5px; margin-right:5px; white-space:nowrap; }
+.brd-tag.now{ color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
+.brd-tag.old{ color:#6B5D33; background:#F2E9C9; }
+.taginner-i.brd-old{ opacity:.88; }
+.digest-irow.from-arc .digest-i{ opacity:.9; border-left:3px solid #E2D29A; background:color-mix(in srgb, #F6EFD9 40%, transparent); }
+.digest-irow:not(.from-arc) .digest-i .digest-c{ color:var(--accent); }
 .arc-gh{ font-size:12px; font-weight:700; margin:4px 0 2px; }
 .arc-find{ display:flex; gap:6px; padding:4px 14px; }
 .arc-find .gbtn{ white-space:nowrap; flex:0 0 auto; }
