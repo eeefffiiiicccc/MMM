@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.52.1"; // 업데이트마다 올림
+const VERSION = "0.52.2"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -220,6 +220,7 @@ async function fetchSocial(url0) {
 const CK_KINDS = [["", "☐", "할 일"], ["buy", "◇", "살 것"], ["o", "○", "동그라미"]];
 const ckGlyph = (k, done, moved, drop) => drop ? "✕" : k === "buy" ? (done ? "◆" : "◇") : k === "o" ? (done ? "●" : moved ? "▷" : "○") : done ? "☑" : moved ? "▷" : "☐";
 const ckMark = { buy: "◇", o: "○" };
+const moodAt = (ts) => { const t = String(ts || ""); return t.length >= 16 ? `<span class="mood-at">${t.slice(5, 10)} ${t.slice(11, 16)}</span>` : ""; };
 const isMMMText = (t) => /⟦|◷|<!-- MMM:meta|\[!quote\]|\[[ x>-]\]\{/.test(t || "");
 const plainRules = (t) => isMMMText(t) ? t : (t || "").replace(/(^|\n)[ \t]*(?:-{3,}|\*{3,}|_{3,}|={3,}|(?:- ){2,}-|(?:\* ){2,}\*)[ \t]*(?=\n|$)/g, "$1───────");
 // 표 칸 위치 지도: grid[r][c] = 그 자리를 차지한 셀 (합친 칸 포함)
@@ -5109,7 +5110,7 @@ export default function MemoApp() {
     h = h.replace(/⟦◷\/(.+?)⟧/g, (_, l) => `<span data-anchor="ts" data-id="${uid()}" data-role="close" data-label="${esc(l)}" contenteditable="false" class="chip chip-ts chip-ts-close"><span class="chip-txt">⌟ ${esc(l)} 끝</span></span>`);
     h = h.replace(/⟦◷(.+?)⟧/g, (_, l) => `<span data-anchor="ts" data-id="${uid()}" data-role="open" data-label="${esc(l)}" contenteditable="false" class="chip chip-ts"><span class="chip-txt">◷\u2009${esc(l)}</span></span>`);
     let moodI = 0; const mSeq = Array.isArray(meta?.moodSeq) ? meta.moodSeq : [];
-    h = h.replace(/⟦☺(.+?)⟧/g, (_, l) => { const [mid, sc, dy, ts] = mSeq[moodI++] || []; const id = mid || uid(); const scale = sc && MOOD_SCALE[sc] ? sc : ""; return `<span data-anchor="mood" data-id="${esc(id)}" data-label="${esc(l)}" data-scale="${scale}"${dy ? ` data-day="${esc(dy)}"` : ""}${ts ? ` data-ts="${esc(ts)}"` : ""} contenteditable="false" class="chip chip-mood">${scale ? `<span class="mood-dot" style="background:${MOOD_SCALE[scale].color}"></span>` : ""}${esc(l)}</span>`; });
+    h = h.replace(/⟦☺(.+?)⟧/g, (_, l) => { const [mid, sc, dy, ts] = mSeq[moodI++] || []; const id = mid || uid(); const scale = sc && MOOD_SCALE[sc] ? sc : ""; return `<span data-anchor="mood" data-id="${esc(id)}" data-label="${esc(l)}" data-scale="${scale}"${dy ? ` data-day="${esc(dy)}"` : ""}${ts ? ` data-ts="${esc(ts)}"` : ""} contenteditable="false" class="chip chip-mood"${ts ? ` title="${esc(ts)}"` : ""}>${scale ? `<span class="mood-dot" style="background:${MOOD_SCALE[scale].color}"></span>` : ""}${esc(l)}${moodAt(ts)}</span>`; });
     h = h.replace(/⟦═([^⟧|]*)(?:\|([^⟧]*))?⟧\n?/g, (_, d, st) => `<div class="daybreak" contenteditable="false" data-date="${esc(d)}"${st ? ` data-stamp="${esc(st)}"` : ""}>${esc(/^\d{8}$/.test(d) ? d.slice(0, 4) + "-" + d.slice(4, 6) + "-" + d.slice(6, 8) : d)}</div>`);
     h = h.replace(/⟦🔗([^|⟧]+)\|([\s\S]*?)⟧/g, (_, u, l) => { const url = u.trim(); const label = (l || "").trim() || hostOf(url); return `<span data-anchor="link" data-id="${uid()}" data-url="${esc(url)}" data-label="${esc(label)}" contenteditable="false" class="chip chip-link"><img class="lk-fav" src="${esc(faviconUrl(url))}" alt="" onerror="this.style.display='none'"><span class="chip-txt">${esc(label)}</span><span class="lk-ext">↗</span></span>`; });
     h = h.replace(/⟦(☐|☑)([^|⟧]*)\|([^⟧]*)⟧/g, (_, g, created, checked) => { const done = g === "☑"; return `<span data-anchor="check" data-id="${uid()}" data-label="${done ? "done" : "todo"}" data-created="${esc(created)}" data-done="${done ? "1" : "0"}" data-checked="${esc(checked)}" contenteditable="false" class="chip chip-check${done ? " ck-done" : ""}"><span class="ck-box">${done ? "☑" : "☐"}</span></span>`; });
@@ -5268,6 +5269,7 @@ export default function MemoApp() {
     // 체크박스 클릭 → 토글
     const chk = e.target.closest?.('[data-anchor="check"]');
     { const tw = e.target.closest?.(".tf-wrap"); if (tw && !tw.classList.contains("open")) { e.preventDefault(); tw.classList.add("open"); tw.removeAttribute("contenteditable"); return; } }
+    if (chk && e.target.closest?.(".ck-memo")) { e.preventDefault(); editCkNote(chk.getAttribute("data-id")); return; }
     if (chk) { e.preventDefault(); if (chk.getAttribute("data-dropped") === "1" && chk.getAttribute("data-done") !== "1") { if (window.confirm("✕ 폐기한 체크를 되살릴까요?")) { ["data-dropped", "data-why", "data-moved"].forEach((a) => chk.removeAttribute(a)); renderCheckChip(chk); onInput(); flash("되살림"); } return; } if (chk.getAttribute("data-moved") && chk.getAttribute("data-done") !== "1") { jumpMovedCheck(chk); return; } toggleCheck(chk); return; }
     // 기간 스탬프 클릭 → 편집
     const per = e.target.closest?.('[data-anchor="period"]');
@@ -5642,6 +5644,7 @@ export default function MemoApp() {
             <button className="menu-i" onClick={() => actCheck()}>☐ 할 일 넣기</button>
             <button className="menu-i ck-sub" onClick={() => actCheck("buy")}>◇ 살 것 <span className="menu-k">안 당겨짐</span></button>
             <button className="menu-i ck-sub" onClick={() => actCheck("o")}>○ 동그라미 <span className="menu-k">뜻은 자유</span></button>
+            <button className="menu-i" onMouseDown={(e) => e.preventDefault()} onClick={() => { const sl = window.getSelection(); const n0 = sl?.anchorNode; if (!n0 || !ed.current?.contains(n0)) { flash("메모 달 체크 줄에 커서를 두세요"); return; } const r = sl.getRangeAt(0); const ln = r.startContainer.nodeType === 1 ? r.startContainer.childNodes[r.startOffset] || r.startContainer : r.startContainer; let x = ln; let found = null; for (let k = 0; k < 40 && x && !found; k++) { if (x.nodeType === 1 && x.matches?.('[data-anchor="check"]')) found = x; else if (x.nodeType === 1 && x.querySelector?.('[data-anchor="check"]') && x !== ed.current) found = x.querySelector('[data-anchor="check"]'); if (found) break; if (x.nodeType === 1 && x.tagName === "BR") break; x = x.previousSibling || (x.parentNode !== ed.current ? x.parentNode : null); } if (!found) { flash("이 줄엔 체크가 없어요"); return; } editCkNote(found.getAttribute("data-id")); }}>✎ 이 줄 체크에 메모 <span className="menu-k">완료 전·후 모두 · 오른쪽에 보임</span></button>
             <button className="menu-i" onClick={() => { const ids = [...(ed.current?.querySelectorAll('[data-anchor="check"]') || [])].filter((c) => c.getAttribute("data-ck") !== "buy" && c.getAttribute("data-done") !== "1" && !c.getAttribute("data-moved") && !c.closest('[data-locked="1"]')).map((c) => c.getAttribute("data-id")); if (!ids.length) flash("넘길 체크 없음"); else migrateChecks(ids); }}>⟲ 못 끝낸 것 지금 당기기 <span className="menu-k">줄째로</span></button>
             <div className="menu-h">날마다 당길 종류</div>
             <div className="menu-i ck-kindrow" role="group" aria-label="날마다 당길 종류">{CK_KINDS.map(([k, g, n]) => <button key={k || "t"} className={"chipbtn" + (carryKinds[k] ? " on" : "")} aria-pressed={!!carryKinds[k]} onClick={(e) => { e.stopPropagation(); setCarryKind(k); }}>{g} {n}</button>)}</div>
@@ -8558,7 +8561,7 @@ const CSS = `
 .ck-droplog{ font-size:11.5px; color:var(--muted); }
 .carry-kinds{ display:flex; gap:6px; flex-wrap:wrap; margin:4px 0; }
 .ck-at.ck-at-drop{ color:#B0484E; }
-.chip-check .ck-memo{ float:right; margin-left:10px; max-width:46%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; line-height:inherit; color:var(--muted); font-style:italic; }
+.chip-check .ck-memo{ cursor:pointer; float:right; margin-left:10px; max-width:46%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; line-height:inherit; color:var(--muted); font-style:italic; }
 .chip-check .ck-memo.drop{ color:#B0484E; }
 .ck-snack{ position:fixed; left:50%; transform:translateX(-50%); bottom:calc(64px + var(--kb, 0px)); z-index:71; display:flex; gap:6px; align-items:center; background:var(--paper); border:1px solid var(--line); border-radius:999px; padding:5px 6px 5px 14px; box-shadow:0 6px 20px rgba(20,25,37,.16); font-size:13px; }
 .mv-box{ position:fixed; z-index:60; pointer-events:none; border:2px solid var(--accent); border-radius:6px; background:color-mix(in srgb, var(--accent) 8%, transparent); transition:top .12s ease, height .12s ease; }
@@ -8978,6 +8981,7 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .blk-desc{ color:var(--muted); font-style:italic; font-size:.95em; }
 .blk-desc::before{ content:"› "; color:var(--accent); font-style:normal; }
 .blk-desc:empty::after{ content:"설명 한 줄…"; opacity:.5; }
+.mood-at{ font-size:.82em; color:var(--muted); margin-left:5px; font-variant-numeric:tabular-nums; }
 .ck-at{ font-size:10px; color:#3B8B5A; margin-left:3px; opacity:.8; font-variant-numeric:tabular-nums; }
 .ck-due{ font-size:10.5px; color:#B4493C; margin-left:2px; font-weight:700; }
 .digest-irow{ display:flex; align-items:flex-start; gap:4px; }
