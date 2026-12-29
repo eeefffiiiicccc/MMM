@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.53.1"; // 업데이트마다 올림
+const VERSION = "0.53.2"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -637,12 +637,16 @@ export default function MemoApp() {
 
   // ── 저장(디바운스) ───────────────────────────────────
   const saveTimer = useRef(null);
+  const lastGood = useRef({ html: "", len: 0, tab: "" });
   const doSave = useCallback(async () => {
     let ok = true;
+    // 안전장치: 저장 한 번 사이에 글이 크게 줄면 직전 상태를 스냅샷으로 남김
+    if (ed.current) { try { const len = (ed.current.textContent || "").length; const g = lastGood.current; const tab = tabsRef.current?.active || ""; if (g.html && g.tab === tab && g.len - len > Math.max(300, g.len * 0.15) && !bigCutOk.current) { takeSnapshotRef.current?.(true, `크게 줄기 직전 (−${(g.len - len).toLocaleString()}자)`, g.html); flash(`글이 ${(g.len - len).toLocaleString()}자 줄었어요 · 직전 상태는 🕑 스냅샷에 있어요`); } bigCutOk.current = false; lastGood.current = { html: ed.current.innerHTML, len, tab }; } catch {} }
     if (ed.current) ok = await put(K.html, ed.current.innerHTML);
     if (ok) setLastSaved(new Date());
     setSaving(false);
   }, [put]);
+  const bigCutOk = useRef(false); // 치우기·불러오기처럼 일부러 줄이는 건 경고 안 함
   const saveHTML = useCallback(() => {
     setSaving(true);
     if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -1051,6 +1055,8 @@ export default function MemoApp() {
   const openTagExport = (tags) => { setDigestTags(tags); setDigestKey((k) => k + 1); setDigestTab("tagx"); setShowDigest(true); };
   const [viewMode, setViewMode0] = useState(() => { try { return localStorage.getItem("mmm:viewMode") || "flow"; } catch { return "flow"; } });
   const setViewMode = (v) => { setViewMode0(v); try { localStorage.setItem("mmm:viewMode", v); } catch {} };
+  const viewModeRef = useRef(viewMode); viewModeRef.current = viewMode;
+  useEffect(() => { const f = (e) => flash(e.detail); window.addEventListener("mmm-flash", f); return () => window.removeEventListener("mmm-flash", f); }, []); // eslint-disable-line
   const [threadPick, setThreadPick] = useState(null); const [yearEgg, setYearEgg] = useState(null);
   const confirmThread = (picked) => { const tp = threadPick; setThreadPick(null); if (!tp) return; const tw = joinThread(tp.tw, picked); if (tp.at) { const s1 = window.getSelection(); s1.removeAllRanges(); s1.addRange(tp.at); savedSel.current = tp.at; } const box = buildTweetScrap(tw); insertNodeAtCaret(box, false); const br = document.createElement("br"); box.after(br); onInput(); flash(picked.length > 1 ? `타래 ${picked.length}개를 스크랩 하나로` : "글 하나만 스크랩으로"); openIntake(box); };
   const [capTab, setCapTab] = useState(""); const [, setTick] = useState(0); const [snsOpen, setSnsOpen] = useState(false);
@@ -3046,12 +3052,12 @@ export default function MemoApp() {
   const snapDataRef = useRef({});
   useEffect(() => { snapDataRef.current = { blockMeta, tagMeta, moodMeta, bookmarkMeta, hlMeta, linkGraph, people }; });
   const lastSnapHtmlRef = useRef("");
-  const takeSnapshotHist = (force, why) => {
+  const takeSnapshotHist = (force, why, htmlOverride) => {
     if (!ed.current) return;
-    const html = ed.current.innerHTML;
+    const html = htmlOverride || ed.current.innerHTML;
     if (!html || html.length < 20) return;
     if (!force && html === lastSnapHtmlRef.current) return;
-    lastSnapHtmlRef.current = html;
+    if (!htmlOverride) lastSnapHtmlRef.current = html;
     const d = snapDataRef.current;
     const snap = { t: Date.now(), why: why || "", html, tab: tabsRef.current.active, blockMeta: d.blockMeta, tagMeta: d.tagMeta, moodMeta: d.moodMeta, bookmarkMeta: d.bookmarkMeta, hlMeta: d.hlMeta, linkGraph: d.linkGraph, people: d.people };
     // 최근 15개 + 그 밖엔 날마다 마지막 1개씩 14일
@@ -4668,7 +4674,7 @@ export default function MemoApp() {
     }
     if (recentStart) { const h = document.createElement("div"); for (let x = recentStart; x; x = x.nextSibling) if (!carried.has(x)) h.appendChild(x.cloneNode(true)); parts.push("<br>" + h.innerHTML); }
     parts.push("<br>");
-    takeSnapshotHist(true, "불판 갈기 직전");
+    takeSnapshotHist(true, "불판 갈기 직전"); bigCutOk.current = true;
     ed.current.innerHTML = parts.join(""); blockCache.current = null;
     // 남은 것에 대한 메타만 유지
     const liveIds = new Set([...ed.current.querySelectorAll("[data-hl][data-id]")].map((n) => n.getAttribute("data-id")));
@@ -4747,16 +4753,24 @@ export default function MemoApp() {
     onInput(); flash("김칠 · 누르면 보여요");
   };
   const actFoldBox = () => {
+    if (viewModeRef.current !== "flow") { flash("📎 접기는 흐름 보기에서 써요 (카드·목록에선 안전하게 막아뒀어요)"); return; }
+    const live = window.getSelection(); if (live?.rangeCount && !live.isCollapsed && !ed.current?.contains(live.anchorNode)) { flash("본문 안에서 고른 글만 접을 수 있어요"); return; }
     ed.current?.focus(); const r = restoreSel();
+    const before = (ed.current?.textContent || "").length; const beforeHtml = ed.current?.innerHTML || "";
+    if (r && !r.collapsed) takeSnapshotHist(true, "접기 직전");
+    const verify = () => { const after = (ed.current?.textContent || "").length; if (before - after > 2) { ed.current.innerHTML = beforeHtml; onInput(); flash("접다가 글이 빠지는 게 보여서 되돌렸어요 (🕑 스냅샷에도 있어요)"); return false; } return true; };
     const box = document.createElement("div"); box.className = "scrap"; box.setAttribute("data-date", nowStamp());
     if (r && !r.collapsed) {
       box.appendChild(r.extractContents());
+      // 접기 안에 접기는 저장했다 다시 열면 깨져서, 안쪽 접기는 "📎 제목" 줄 + 내용으로 풀어 넣음 (글은 그대로)
+      box.querySelectorAll(".scrap").forEach((inner) => { const f = document.createDocumentFragment(); const pv = inner.previousSibling; if (pv && !(pv.nodeType === 1 && pv.tagName === "BR")) f.appendChild(document.createElement("br")); const t = document.createElement("b"); const tt = inner.getAttribute("data-title") || "접은 글"; t.textContent = (tt.startsWith("📎") ? "" : "📎 ") + tt + (inner.getAttribute("data-date") ? " · " + inner.getAttribute("data-date") : ""); f.appendChild(t); f.appendChild(document.createElement("br")); inner.querySelectorAll(".scrap-note").forEach((n) => { n.replaceWith(document.createTextNode("💬 " + n.textContent)); }); while (inner.firstChild) f.appendChild(inner.firstChild); f.appendChild(document.createElement("br")); inner.replaceWith(f); });
       while (box.lastChild && box.lastChild.nodeName === "BR") box.lastChild.remove();
       const first = (extractText(box, null, null) || "").split("\n").map((x) => x.trim()).find(Boolean) || "접은 글";
       box.setAttribute("data-title", window.prompt("접는 상자 제목", first.slice(0, 30)) || first.slice(0, 30));
       box.setAttribute("data-folded", "1");
       r.insertNode(box);
       const br = document.createElement("br"); box.after(br);
+      if (!box.isConnected || !verify()) return;
       onInput(); flash("접었어요 · 제목 줄을 누르면 펼쳐져요"); return;
     }
     const title = window.prompt("접는 상자 제목", "접은 글"); if (title === null) return;
@@ -4988,7 +5002,7 @@ export default function MemoApp() {
     let data;
     try { data = JSON.parse(jsonText); } catch { flash("백업 파일을 읽을 수 없어요"); return; }
     if (!data || data.app !== "MESSY_MEMORY_MAP") { flash("MESSY MEMORY MAP 백업이 아니에요"); return; }
-    if (ed.current && typeof data.html === "string") { takeSnapshotHist(true, "불러오기 직전"); if (!adoptTabs(data)) ed.current.innerHTML = data.html; put(K.html, ed.current.innerHTML); blockCache.current = null; }
+    if (ed.current && typeof data.html === "string") { takeSnapshotHist(true, "불러오기 직전"); bigCutOk.current = true; if (!adoptTabs(data)) ed.current.innerHTML = data.html; put(K.html, ed.current.innerHTML); blockCache.current = null; }
     restoreMeta({ blockMeta: data.blockMeta || {}, tagMeta: data.tagMeta || {}, moodMeta: data.moodMeta || {}, bookmarkMeta: data.bookmarkMeta || {}, people: data.people || [] });
     if (data.hlMeta) { setHlMeta(data.hlMeta); saveHlMeta(data.hlMeta); }
     if (data.linkGraph) { setLinkGraph(data.linkGraph); saveLinkGraph(data.linkGraph); }
@@ -5196,7 +5210,7 @@ export default function MemoApp() {
   };
   const doImport = (text) => {
     if (!ed.current) return;
-    takeSnapshotHist(true, "불러오기 직전");
+    takeSnapshotHist(true, "불러오기 직전"); bigCutOk.current = true;
     setEmptyStart(false); ed.current.innerHTML = parseToHTML(text); ensureEditableTail(); blockCache.current = null; setTimeout(() => { if (migrateBlockDescs()) onInput(); }, 50);
     const { meta, hl } = parseInfo.current || {};
     // 형광 메모: 불러온 문서의 각주로 교체
@@ -5638,7 +5652,7 @@ export default function MemoApp() {
         </div>
       </header>
 
-      {!viewOnly && !arcMain && <div className="app-chrome app-fmtbar" style={ST.fmtbar} onMouseDown={(e) => e.preventDefault()}>
+      {!viewOnly && !arcMain && viewMode === "flow" && <div className="app-chrome app-fmtbar" style={ST.fmtbar} onMouseDown={(e) => e.preventDefault()}>
         <button className="fbtn" {...holdRepeat(undo)} title="실행취소 ⌘Z · 길게 누르면 연속">↶</button>
         <button className="fbtn" {...holdRepeat(redo)} title="다시실행 ⌘⇧Z · 길게 누르면 연속">↷</button>
         <span style={ST.div} />
@@ -5661,8 +5675,8 @@ export default function MemoApp() {
       </div>}
 
       {viewOnly && !arcMain && <div className="app-chrome viewonly-bar"><span>👁 보기 전용 — 눌러도 키보드 안 떠요 (칩·김칠·링크·접기는 그대로 눌러져요)</span><button className="gbtn primary" onClick={() => setViewOnly(false)}>✎ 쓰기</button></div>}
-      {toolsOpen && !viewOnly && !arcMain && !insOpen && <div className="app-chrome app-anchbar ins-folded" style={ST.anchbar}><button className="abtn ins-tog" onMouseDown={(e) => e.preventDefault()} onClick={() => setInsOpen(true)} title="넣기 줄 펼치기">＋ 넣기 ▸</button></div>}
-      {toolsOpen && !viewOnly && !arcMain && insOpen && <div className="app-chrome app-anchbar" style={ST.anchbar} onMouseDown={(e) => { if (e.target.tagName === "BUTTON") e.preventDefault(); }} onPointerOver={placeDropMenu} onPointerDown={placeDropMenu} onClick={toggleDropMenu}>
+      {toolsOpen && !viewOnly && !arcMain && viewMode === "flow" && !insOpen && <div className="app-chrome app-anchbar ins-folded" style={ST.anchbar}><button className="abtn ins-tog" onMouseDown={(e) => e.preventDefault()} onClick={() => setInsOpen(true)} title="넣기 줄 펼치기">＋ 넣기 ▸</button></div>}
+      {toolsOpen && !viewOnly && !arcMain && viewMode === "flow" && insOpen && <div className="app-chrome app-anchbar" style={ST.anchbar} onMouseDown={(e) => { if (e.target.tagName === "BUTTON") e.preventDefault(); }} onPointerOver={placeDropMenu} onPointerDown={placeDropMenu} onClick={toggleDropMenu}>
         <button className="abtn ins-tog" onClick={() => setInsOpen(false)} title="넣기 줄 접기">◂</button>
         {/* 기록: 시간·체크 */}
         <div className="drop">
@@ -8140,7 +8154,7 @@ function SectionView({ ed, mode, onGo, onMode, onEdited, hlMeta, foldWrap, viewO
       const b2 = box.cloneNode(true); b2.querySelectorAll('[data-anchor="tag"],[data-anchor="person"],.scrap-tags,[data-anchor="check"]').forEach((x) => x.remove()); b2.querySelectorAll("br").forEach((x) => x.replaceWith("\n")); const ttl = (b2.textContent || "").replace(/[\u200b\u2060-\u2064]/g, "").split("\n").map((x) => x.trim()).find(Boolean) || "";
       const lockedIn = (c) => { const el = c.nodeType === 1 ? c : c.parentElement; return !!el?.closest?.('.scrap, .sec-wrap, [contenteditable="false"], td, th') && el !== root && root.contains(el); };
       const editable = !lockedIn(r0.startContainer) && !lockedIn(r0.endContainer);
-      out.push({ i: out.length, head: isLine ? head : null, first: isLine ? head : (r0.startContainer.childNodes[r0.startOffset] || head || root.firstChild), range, editable, day, ttl, no: isLine ? head.getAttribute("data-no") || "" : "", name: isLine ? head.getAttribute("data-name") || "" : "", time: isLine ? head.getAttribute("data-time") || "" : "", style: isLine ? head.getAttribute("data-hrstyle") || "" : "", tags: [...ts], people: [...ps], when: ((isLine ? head.getAttribute("data-time") || "" : "") || day || "").slice(0, 10), text: txt, html: box.innerHTML, trimmed: true });
+      out.push({ i: out.length, head: isLine ? head : null, first: isLine ? head : (r0.startContainer.childNodes[r0.startOffset] || head || root.firstChild), range, editable, day, ttl, no: isLine ? head.getAttribute("data-no") || "" : "", name: isLine ? head.getAttribute("data-name") || "" : "", time: isLine ? head.getAttribute("data-time") || "" : "", style: isLine ? head.getAttribute("data-hrstyle") || "" : "", tags: [...ts], people: [...ps], when: ((isLine ? head.getAttribute("data-time") || "" : "") || day || "").slice(0, 10), text: txt, html: box.innerHTML, html0: box.innerHTML, trimmed: true });
     }
     return out;
   }, [ed, mode]); // eslint-disable-line
@@ -8163,9 +8177,14 @@ function SectionView({ ed, mode, onGo, onMode, onEdited, hlMeta, foldWrap, viewO
   const commit = (sc, el) => {
     if (!el || el.innerHTML === sc.html) return;
     if (!sc.editable) { el.innerHTML = sc.html; return; }
-    const r = sc.range(); r.deleteContents(); const frag = document.createDocumentFragment(); [...el.childNodes].forEach((n) => frag.appendChild(n.cloneNode(true)));
+    const r = sc.range();
+    // 안전장치: 카드를 연 뒤 본문 쪽이 바뀌었으면 덮어쓰지 않음
+    { const h = document.createElement("div"); h.appendChild(r.cloneContents()); const norm = (x) => x.replace(/(<br>)+$/g, "").replace(/\s+/g, " ").trim(); if (sc.html0 != null && norm(h.innerHTML) !== norm(sc.html0)) { el.innerHTML = h.innerHTML; sc.html = h.innerHTML; sc.html0 = h.innerHTML; el.__html = sc.html; window.dispatchEvent(new CustomEvent("mmm-flash", { detail: "다른 쪽에서 이 구획이 바뀌어서 카드 수정은 덮어쓰지 않았어요 · 다시 고쳐주세요" })); return; } }
+    r.deleteContents(); const frag = document.createDocumentFragment(); [...el.childNodes].forEach((n) => frag.appendChild(n.cloneNode(true)));
     if (r.endContainer.childNodes[r.endOffset] && !(frag.lastChild && frag.lastChild.nodeType === 1 && frag.lastChild.tagName === "BR")) frag.appendChild(document.createElement("br"));
-    r.insertNode(frag); sc.html = el.innerHTML; el.__html = sc.html; onEdited?.();
+    r.insertNode(frag); sc.html = el.innerHTML; el.__html = sc.html;
+    { const h2 = document.createElement("div"); h2.appendChild(sc.range().cloneContents()); sc.html0 = h2.innerHTML; }
+    onEdited?.();
   };
   // 칸 자체에 커서가 걸리면(글자 사이가 아니라) 폰에서 입력이 안 먹음 → 가까운 글자 끝으로
   const fixCaret = (el) => { setTimeout(() => { const sl = window.getSelection(); if (!sl?.rangeCount || !el?.isConnected || !sl.isCollapsed) return; const n = sl.anchorNode; if (n !== el) return; const o = sl.anchorOffset; let t = null; for (let i = Math.min(o, el.childNodes.length) - 1; i >= 0; i--) { const c = el.childNodes[i]; if (c.nodeType === 3) { t = c; break; } if (c.nodeType === 1 && c.tagName === "BR") break; } const r = document.createRange(); if (t) { r.setStart(t, t.nodeValue.length); } else { const tn = document.createTextNode("\u200b"); const ref = el.childNodes[o] || null; el.insertBefore(tn, ref); r.setStart(tn, 1); } r.collapse(true); sl.removeAllRanges(); sl.addRange(r); }, 0); };
