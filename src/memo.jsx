@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.49.2"; // 업데이트마다 올림
+const VERSION = "0.50.0"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -981,7 +981,8 @@ export default function MemoApp() {
     if (blockish(last) && !isBR(last.nextSibling)) last.after(document.createElement("br"));
     if (blockish(last) && isBR(last.nextSibling) && !last.nextSibling.nextSibling) last.nextSibling.after(document.createTextNode("\u200B"));
     // 덩어리끼리 바로 붙어 있으면 사이에 빈 줄 (접기 상자 → 접기 상자)
-    [...root.children].forEach((c) => { if ((c.classList?.contains("scrap") || c.getAttribute("data-anchor") === "block") && blockish(c.nextElementSibling) && c.nextSibling === c.nextElementSibling) c.after(document.createElement("br")); });
+    // 단, 접기 → 접기는 붙여 둠 (필요하면 접기 오른쪽 끝 ↵로 줄 열기)
+    [...root.children].forEach((c) => { const nx = c.nextElementSibling; if ((c.classList?.contains("scrap") || c.getAttribute("data-anchor") === "block") && blockish(nx) && c.nextSibling === nx && !(c.classList?.contains("scrap") && nx.classList?.contains("scrap"))) c.after(document.createElement("br")); });
   };
   // 비상 탈출: 문서 맨 끝, 어떤 덩어리(접기·구간 접기·블럭·표·필터) 밖의 빈 줄에 커서
   const goEnd = () => {
@@ -1615,6 +1616,29 @@ export default function MemoApp() {
     const nx = el.nextSibling; el.remove(); if (nx && nx.nodeType === 1 && nx.tagName === "BR" && nx.previousSibling?.nodeType === 1 && nx.previousSibling.tagName === "BR") nx.remove();
     ensureEditableTail(); onInput(); scan(); flash("지웠어요 · 실행취소로 되돌릴 수 있어요");
   };
+  // 접기 사이 빈 줄: 비었는지
+  const emptyLineNode = (x) => x && ((x.nodeType === 1 && x.tagName === "BR") || (x.nodeType === 3 && !x.nodeValue.replace(/[\s\u00a0\u200b]/g, "")) || (x.nodeType === 1 && /^(DIV|P)$/.test(x.tagName) && !x.className && !(x.textContent || "").replace(/[\s\u00a0\u200b]/g, "") && !x.querySelector("[data-anchor],img,hr,table")));
+  const isFold = (x) => x && x.nodeType === 1 && x.classList?.contains("scrap");
+  // 접기와 접기 사이 빈 줄 한 번에 정리 (붙이기)
+  const tidyFoldGaps = (silent) => {
+    const root = ed.current; if (!root) return 0; let n = 0;
+    [...root.querySelectorAll(".scrap")].forEach((sc) => {
+      if (sc.parentNode !== root) return; const mid = []; let x = sc.nextSibling;
+      while (x && emptyLineNode(x)) { mid.push(x); x = x.nextSibling; }
+      if (isFold(x) && mid.length) { mid.forEach((m) => m.remove()); n++; }
+    });
+    if (n) onInput(); if (!silent) flash(n ? `접기 사이 빈 줄 ${n}곳 붙임` : "붙일 곳 없음"); return n;
+  };
+  // 접기 아래에 빈 줄 하나 열고 커서 두기
+  const openLineAfter = (el) => {
+    const root = ed.current; if (!root || !el) return; let nx = el.nextSibling;
+    while (nx && nx.nodeType === 3 && !nx.nodeValue.replace(/[\s\u00a0]/g, "") && !nx.nodeValue.includes("\u200b")) nx = nx.nextSibling;
+    let target;
+    if (nx && emptyLineNode(nx) && nx.nodeType === 1 && nx.tagName === "BR") target = nx;
+    else { const br = document.createElement("br"); el.after(br); target = br; if (!br.nextSibling) br.after(document.createElement("br")); }
+    const r = document.createRange(); r.setStartBefore(target); r.collapse(true); ed.current.focus(); const sl = window.getSelection(); sl.removeAllRanges(); sl.addRange(r); savedSel.current = r.cloneRange();
+    onInput();
+  };
   const removeAdjacentDivider = (dir) => {
     const s = window.getSelection();
     if (!s.rangeCount) return false;
@@ -1655,6 +1679,8 @@ export default function MemoApp() {
       if (node.nodeType === 3 && curTxt) other = "text";
       if (node.nodeType === 3 && !curTxt && !other) other = dir === "back" ? node.nextSibling : node.previousSibling;
       while (other && other !== "text" && other.nodeType === 3 && !other.nodeValue.replace(/[\s\u00a0\u200b]/g, "")) other = dir === "back" ? other.nextSibling : other.previousSibling;
+      // 접기·선 두 개 사이에 낀 빈 줄 → 그 줄만 지움 (붙이기)
+      if (other && other !== "text" && other.nodeType === 1 && bigEl(other) && node.nodeType === 3 && !curTxt) { node.remove(); onInput(); return true; }
       if (other && other !== "text" && other.nodeType === 1 && other.tagName === "BR") {
         other.remove();
         const rr = document.createRange(); if (dir === "back") rr.setStartAfter(cand); else rr.setStartBefore(cand); rr.collapse(true); const ss = window.getSelection(); ss.removeAllRanges(); ss.addRange(rr); savedSel.current = rr.cloneRange();
@@ -2227,6 +2253,7 @@ export default function MemoApp() {
   const scrapAct = (sid, act, arg) => {
     const sc = scrapEl(sid); setScrapMenu(null); if (!sc) return;
     if (act === "move") { startMove(sc); return; }
+    if (act === "openline") { setTimeout(() => openLineAfter(sc), 30); return; }
     if (act === "title") { sc.setAttribute("data-title", (arg || "").trim() || "접은 글"); onInput(); flash("제목 바꿈"); return; }
     if (act === "tags") { setScrapTags(sc, arg || ""); onInput(); scan(); flash("접기 태그 바꿈"); return; }
     if (act === "note") { let nt = sc.querySelector(":scope > .scrap-note"); const v = (arg || "").trim(); if (!v) { if (nt) nt.remove(); onInput(); flash("코멘트 지움"); return; } if (!nt) { nt = document.createElement("div"); nt.className = "scrap-note"; sc.appendChild(nt); } nt.innerHTML = ""; v.split("\n").forEach((ln, k) => { if (k) nt.appendChild(document.createElement("br")); nt.appendChild(document.createTextNode(ln)); }); ensureFoldHandles(); onInput(); flash("💬 코멘트 달았어요 · 펼치면 맨 아래 상자에"); return; }
@@ -5142,6 +5169,7 @@ export default function MemoApp() {
 
   // ── 클릭 위임 ────────────────────────────────────────
   const onEditorClick = (e) => {
+    { const sc = e.target.closest?.(".scrap"); if (sc && sc.parentNode === ed.current && !viewOnly) { const rc = sc.getBoundingClientRect(); if (e.clientX > rc.right - 30 && e.clientY > rc.top + 20) { e.preventDefault(); openLineAfter(sc); return; } } }
     { const hl0 = e.target.closest?.("[data-hl]"); const sel0 = window.getSelection(); if (hl0 && (!sel0 || sel0.isCollapsed)) { const rc = hl0.getBoundingClientRect(); setHlTip({ at: Date.now(), id: ensureHlId(hl0), x: Math.max(8, Math.min(e.clientX - 40, window.innerWidth - 150)), y: rc.top }); } else setHlTip(null); }
     const rr = e.target.closest?.("span.res-ref");
     if (rr) { const hr = resolveRef((rr.textContent || "").slice(2), rr); if (hr) { e.preventDefault(); const prevY = ed.current.scrollTop; hr.scrollIntoView({ block: "center", behavior: "smooth" }); hr.classList.add("flash"); setTimeout(() => hr.classList.remove("flash"), 1400); setResBack({ y: prevY, from: rr.textContent }); } else flash("그 번호의 선이 없어요"); return; }
@@ -5494,7 +5522,8 @@ export default function MemoApp() {
             <div className="hmenu-g">
               <button className="hm" onClick={() => { setCopyPlain((v) => !v); flash(copyPlain ? "복사: 형광 메모를 각주로 같이" : "복사: 화면에 보이는 그대로 (굵게·색은 유지)"); }} title="복사할 때 형광 메모 각주를 붙일지">{copyPlain ? "⧉ 복사: 보이는 그대로" : "⧉ 복사: 메모 각주 포함"}</button>
               <button className="hm" onClick={() => setViewOnly((v) => !v)} title="보기 전용: 안 쓰고 읽기만 (키보드 안 뜸)">{viewOnly ? "✎ 쓰기로" : "👁 보기 전용"}</button>
-              <div className="hm tonepick" title="화면 색">색 {[["base", "기본"], ["ink", "먹"], ["night", "밤"]].map(([k, l]) => <button key={k} className={"hm-chip" + ((k === "night" ? dark : !dark && tone === k) ? " on" : "")} style={{ textDecoration: "none" }} onClick={(e) => { e.stopPropagation(); pickTone(k); }}>{l}</button>)}</div>
+              <div className="hm tonepick" title="화면 색">색 {[["base", "기본"], ["gyul", "귤"], ["ink", "먹"], ["night", "밤"]].map(([k, l]) => <button key={k} className={"hm-chip" + ((k === "night" ? dark : !dark && tone === k) ? " on" : "")} style={{ textDecoration: "none" }} onClick={(e) => { e.stopPropagation(); pickTone(k); }}>{l}</button>)}</div>
+              <button className="hm" onClick={() => tidyFoldGaps()} title="접기와 접기 사이 빈 줄을 모두 없애 붙임 · 필요하면 접기 오른쪽 끝을 눌러 줄 열기">⇕ 접기 사이 빈 줄 붙이기</button>
               <span className="hm-row"><span className="hm-k">⊟ 다 접기/펴기</span><button className="gbtn" onClick={() => foldAllBlocks("block")}>블럭</button><button className="gbtn" onClick={() => foldAllBlocks("scrap")}>📎 접기</button><button className="gbtn" onClick={() => foldAllBlocks("all")}>둘 다</button></span>
               <button className="hm mobile-only" onClick={() => setMobileSplit((v) => !v)} title="좌우 동시배치 ↔ 서랍">{mobileSplit ? "⿻ 패널 서랍으로" : "⿴ 패널 나란히"}</button>
               <button className="hm" onClick={() => setShowCheat(true)} title="마크다운 설명">? 쓰는 법</button>
@@ -6818,6 +6847,7 @@ function ScrapMenu({ data, onAct, onCancel }) {
             <button className="gbtn" onClick={() => onAct("merge")} title="쪼개진 접기 복구: 바로 아래 이어진 같은 제목 접기들을 하나로">⇊ 아래 같은 제목 합치기</button>
             <button className="gbtn" onClick={() => onAct("lift")}>⇡ 오늘 맨 아래로</button>
             <button className="gbtn" onClick={() => onAct("move")} title="한 칸씩 위아래로 · 선·날짜선 넘기">↕ 위치 옮기기</button>
+            <button className="gbtn" onClick={() => onAct("openline")} title="이 접기 바로 아래에 빈 줄 열기">↵ 아래에 줄</button>
             <button className="gbtn" onClick={() => onAct("del")} style={{ marginLeft: "auto" }}>✕ 통째로 지우기</button>
           </div>
         </div>
@@ -8348,6 +8378,9 @@ const CSS = `
 .memoroot.mode-light { --paper:#F6F3EC; --bar:#FBF9F3; --bar2:#F1ECE0; --ink:#2A2724; --muted:#8A8172; --line:#DDD6C7; --chip-bg:#EFE7D6; --field:#ffffff; }
 .memoroot.mode-light.tone-ink { --paper:#FDFDFB; --bar:#F2F4F8; --bar2:#E4E8F0; --ink:#141925; --muted:#5A6172; --line:#CDD3DE; --chip-bg:#E8ECF4; --field:#ffffff; --accent:#2D49B0; }
 .mode-light.tone-ink .editor{ color:#1A2030; }
+.memoroot.mode-light.tone-gyul { --paper:#FFF4EE; --bar:#FFFAF7; --bar2:#FFE4D6; --ink:#2E1A12; --muted:#8E5F4B; --line:#F4CDB9; --chip-bg:#FFE1CF; --field:#ffffff; --accent:#EE5A24; }
+.mode-light.tone-gyul .editor{ color:#2E1A12; }
+.mode-light.tone-gyul .scrap{ background:#FFEADF; }
 .mode-light.tone-ink .hm, .mode-light.tone-ink .gbtn{ color:#1A2030; }
 .memoroot.mode-dark { --accent:#E39A6C; }
 .tonepick{ display:flex; align-items:center; gap:4px; cursor:default; flex-wrap:wrap; }
@@ -8728,6 +8761,8 @@ code{ background:var(--bar2); padding:1px 5px; border-radius:4px; font-size:12px
 .kimchil[data-until][data-open="0"]::before{ content:"⏳" attr(data-until); position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--paper); font-size:10.5px; white-space:nowrap; overflow:hidden; }
 .kimchil[data-open="1"]{ background:var(--bar2); color:inherit; }
 .scrap{ display:block; position:relative; margin:6px 0; padding:24px 10px 6px 12px; border-left:3px solid var(--accent); background:var(--bar2); border-radius:6px; font-size:0.94em; }
+.scrap::after{ content:"↵"; position:absolute; right:6px; bottom:3px; font-size:11px; color:var(--muted); opacity:.35; pointer-events:none; }
+.scrap:hover::after{ opacity:.8; }
 .scrap::before{ content:"📎 " attr(data-title) "  " attr(data-date); position:absolute; top:4px; left:12px; right:10px; font-size:11.5px; color:var(--muted); cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .scrap[data-folded="1"]{ height:0; padding-top:22px; padding-bottom:0; overflow:hidden; }
 .scrap[data-folded="1"]::before{ content:"▸ 📎 " attr(data-title) "  " attr(data-date); }
