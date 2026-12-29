@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.50.0"; // 업데이트마다 올림
+const VERSION = "0.51.0"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -391,7 +391,7 @@ function extractText(node, hlMeta, notes, opts) {
     if (n.classList && n.classList.contains("wave-log")) { out += "〰 " + (n.getAttribute("data-log") || ""); return; }
     if (n.classList && n.classList.contains("amend")) { out += "↻ " + (n.getAttribute("data-txt") || ""); return; }
     if (n.classList && n.classList.contains("sec-wrap")) { out += extractText(n, hlMeta, notes, opts); return; }
-    if (chips && (anchor === "tag" || anchor === "person") && (n.textContent || "") === label) { out += (anchor === "tag" ? "#" : n.getAttribute("data-kind") === "real" ? "@" : "@@") + label; return; }
+    if (chips && (anchor === "tag" || anchor === "person") && (n.textContent || "") === label) { out += (anchor === "tag" ? "#".repeat(Math.min(3, Math.max(1, +n.getAttribute("data-lv") || 1))) : n.getAttribute("data-kind") === "real" ? "@" : "@@") + label; return; }
     const hl = n.getAttribute && n.getAttribute("data-hl");
     if (hl && notes) {
       const inner = extractText(n, hlMeta, notes, opts);
@@ -449,6 +449,11 @@ export default function MemoApp() {
   const DEF_TABS = { active: "t0", list: [{ id: "t0", name: "나", icon: "📓" }, { id: "t1", name: "일", icon: "🗂" }] };
   const [tabs, setTabs0] = useState(DEF_TABS); const tabsRef = useRef(DEF_TABS);
   const visTab = (v) => !v || v === "all" || v === tabs.active;
+  // ##태그 = 2번째 탭 전용, ###태그 = 3번째 탭 전용. 1번 탭에서 보일지는 설정 (기본: 분리)
+  const [scopedMain, setScopedMain0] = useState(() => { try { return localStorage.getItem("mmm:scopedMain") === "1"; } catch { return false; } });
+  const scopedMainRef = useRef(scopedMain); scopedMainRef.current = scopedMain;
+  const setScopedMain = (v) => { setScopedMain0(v); try { localStorage.setItem("mmm:scopedMain", v ? "1" : "0"); } catch {} };
+  const lvShown = (lv) => { lv = +lv || 1; if (lv <= 1) return true; const T = tabsRef.current || tabs; const idx = T.list.findIndex((t) => t.id === T.active); if (idx === lv - 1) return true; return idx === 0 && scopedMainRef.current; };
   const [moodMeta, setMoodMeta] = useState({}); // { moodId: {desc, fields:{}} } — 무드 일기
   const [bookmarkMeta, setBookmarkMeta] = useState({}); // { bookmarkId: {desc, fields} }
   const [hlMeta, setHlMeta] = useState({}); // { hlId: {note} } 형광 구간 설명
@@ -767,6 +772,7 @@ export default function MemoApp() {
     const orderCount = {}; // label별 순번
     els.forEach((el) => {
       const type = el.getAttribute("data-anchor");
+      if (type === "tag" && !lvShown(el.getAttribute("data-lv"))) return;
       let label = el.getAttribute("data-label") || el.textContent;
       if (type === "sig") label = SIG[el.getAttribute("data-sig")]?.name || label;
       // 소속 블럭 찾기
@@ -1015,10 +1021,10 @@ export default function MemoApp() {
   const updateAc = () => {
     const sl = window.getSelection(); if (!sl?.rangeCount || !sl.isCollapsed) { if (acRef.current) setAc(null); return; }
     const n = sl.anchorNode; if (!n || n.nodeType !== 3 || !ed.current?.contains(n) || n.parentElement?.closest?.("[data-anchor],td,th")) { if (acRef.current) setAc(null); return; }
-    const before = (n.nodeValue || "").slice(0, sl.anchorOffset); const m = before.match(/(^|[\s(\u00a0])(#|@@|@)([^\s#@]{0,30})$/);
+    const before = (n.nodeValue || "").slice(0, sl.anchorOffset); const m = before.match(/(^|[\s(\u00a0])(###|##|#|@@|@)([^\s#@]{0,30})$/);
     if (!m) { if (acRef.current) setAc(null); return; }
     const k = m[2], q = m[3].toLowerCase(); let items;
-    if (k === "#") items = ALL_TAGS.filter((t) => t.toLowerCase().includes(q)).sort((a, b) => (b.toLowerCase().startsWith(q) ? 1 : 0) - (a.toLowerCase().startsWith(q) ? 1 : 0)).slice(0, 7).map((t) => ({ label: t }));
+    if (k[0] === "#") items = ALL_TAGS.filter((t) => t.toLowerCase().includes(q)).sort((a, b) => (b.toLowerCase().startsWith(q) ? 1 : 0) - (a.toLowerCase().startsWith(q) ? 1 : 0)).slice(0, 7).map((t) => ({ label: t }));
     else items = [...(people || []), ...[...(ed.current?.querySelectorAll('[data-anchor="person"]') || [])].map((c) => ({ name: c.getAttribute("data-label"), kind: c.getAttribute("data-kind") }))].filter((p, i, A) => p.name && A.findIndex((y) => y.name === p.name) === i).filter((p) => visTab(p.vis) && !(people || []).some((y) => y.name === p.name && !visTab(y.vis)) && (k === "@@" ? p.kind !== "real" : true) && (p.name || "").toLowerCase().includes(q)).sort((a, b) => ((b.name || "").toLowerCase().startsWith(q) ? 1 : 0) - ((a.name || "").toLowerCase().startsWith(q) ? 1 : 0)).slice(0, 7).map((p) => ({ label: p.name, p }));
     if (!items.length) { if (acRef.current) setAc(null); return; }
     const rr = sl.getRangeAt(0).cloneRange(); let rect = rr.getBoundingClientRect(); if (!rect || (!rect.width && !rect.height && !rect.left)) rect = n.parentElement.getBoundingClientRect();
@@ -1028,7 +1034,7 @@ export default function MemoApp() {
     const a = acRef.current; setAc(null); if (!a || !a.node?.isConnected) return;
     const r = document.createRange(); const st = Math.max(0, a.off - a.k.length - a.q.length); r.setStart(a.node, st); r.setEnd(a.node, a.off); r.deleteContents(); r.collapse(true);
     const sl = window.getSelection(); sl.removeAllRanges(); sl.addRange(r); savedSel.current = r.cloneRange();
-    if (a.k === "#") { const chip = makeTagChip(it.label); r.insertNode(chip); const sp = document.createTextNode("\u00a0"); chip.after(sp); const r2 = document.createRange(); r2.setStart(sp, 1); r2.collapse(true); sl.removeAllRanges(); sl.addRange(r2); savedSel.current = r2.cloneRange(); onInput(); scan(); }
+    if (a.k[0] === "#") { const chip = makeTagChip(it.label, a.k.length); r.insertNode(chip); const sp = document.createTextNode("\u00a0"); chip.after(sp); const r2 = document.createRange(); r2.setStart(sp, 1); r2.collapse(true); sl.removeAllRanges(); sl.addRange(r2); savedSel.current = r2.cloneRange(); onInput(); scan(); }
     else actPerson({ ...it.p, id: it.p.id || "", kind: it.p.kind || "real" });
   };
   const onInput = () => { setTimeout(() => updateAc(), 0); syncSoonRef.current?.(); if (hlTipRef.current && Date.now() - (hlTipRef.current.at || 0) > 400) setHlTip(null); trackBlocksRef.current?.(); noteLastEdit(); waveTouchRef.current?.(); maybeDaybreak(); if (lastCarryRef.current !== dayKey().replace(/(\d{4})(\d{2})(\d{2})/, "$1-$2-$3")) setTimeout(() => checkCarryRef.current?.(), 0); checkInline(); normalizeAnchors(); snapshot();
@@ -1114,7 +1120,7 @@ export default function MemoApp() {
       del.insertNode(span); caretOutAfter(span);
       return;
     }
-    const m = upto.match(/(^|\s)(@@|@|#)([^\s@#]{1,40})(\s| )$/);
+    const m = upto.match(/(^|\s)(@@|@|###|##|#)([^\s@#]{1,40})(\s| )$/);
     if (!m) return;
     const sym = m[2], name = m[3], spLen = m[4].length;
     const nameEnd = r.startOffset - spLen;
@@ -1123,9 +1129,9 @@ export default function MemoApp() {
     del.setStart(node, tokenStart); del.setEnd(node, nameEnd);
     del.deleteContents();
     let span;
-    if (sym === "#") {
+    if (sym[0] === "#") {
       span = document.createElement("span");
-      span.setAttribute("data-anchor", "tag"); span.setAttribute("data-id", uid()); span.setAttribute("data-label", name);
+      span.setAttribute("data-anchor", "tag"); span.setAttribute("data-id", uid()); span.setAttribute("data-label", name); if (sym.length > 1) span.setAttribute("data-lv", String(sym.length));
       span.className = "amark amark-tag";
       const [bg, fg] = colorOf(name); span.style.setProperty("--lblbg", bg); span.style.setProperty("--lblfg", fg);
       span.textContent = name;
@@ -1285,7 +1291,7 @@ export default function MemoApp() {
     if (node.nodeType !== 3) return false; // 텍스트 노드에서만
     const upto = node.nodeValue.slice(0, r.startOffset);
     // 끝쪽의 #foo / @@foo / @foo 잡기 (공백/시작 뒤)
-    const m = upto.match(/(^|\s)(@@|@|#)([^\s@#]{1,40})$/);
+    const m = upto.match(/(^|\s)(@@|@|###|##|#)([^\s@#]{1,40})$/);
     if (!m) return false;
     const sym = m[2], name = m[3];
     const tokenStart = r.startOffset - (sym.length + name.length);
@@ -1298,10 +1304,10 @@ export default function MemoApp() {
     s.removeAllRanges(); s.addRange(delRange);
     savedSel.current = delRange.cloneRange();
 
-    if (sym === "#") {
+    if (sym[0] === "#") {
       // 태그: 라벨만, 내용=이름
       const span = document.createElement("span");
-      span.setAttribute("data-anchor", "tag"); span.setAttribute("data-id", uid()); span.setAttribute("data-label", name);
+      span.setAttribute("data-anchor", "tag"); span.setAttribute("data-id", uid()); span.setAttribute("data-label", name); if (sym.length > 1) span.setAttribute("data-lv", String(sym.length));
       span.className = "amark amark-tag";
       const [bg, fg] = colorOf(name); span.style.setProperty("--lblbg", bg); span.style.setProperty("--lblfg", fg);
       span.textContent = name;
@@ -4098,6 +4104,7 @@ export default function MemoApp() {
   useEffect(() => {
     if (!ed.current) return; const hidden = new Set((people || []).filter((p) => !visTab(p.vis)).map((p) => p.name));
     ed.current.querySelectorAll('[data-anchor="person"]').forEach((c) => { if (hidden.has(c.getAttribute("data-label"))) c.classList.add("p-blind"); else c.classList.remove("p-blind"); });
+    ed.current.querySelectorAll('[data-anchor="tag"][data-lv]').forEach((c) => c.classList.toggle("t-blind", !lvShown(c.getAttribute("data-lv"))));
   });
   const tfKey = JSON.stringify(tagFilter) + (tfAll ? "&" : "|");
   useEffect(() => { if (!ready) return; const n = applyTF(); if (Object.keys(tagFilter).length) flash(n ? `필터: ${n}구간 가림` : "필터: 가릴 구간이 없어요"); }, [tfKey, ready]); // eslint-disable-line
@@ -4391,7 +4398,8 @@ export default function MemoApp() {
       }
       if (anchor === "tag") {
         const simple = n.children.length === 0 && (n.textContent || "") === label && label && !/[\s\[\]#@⟦⟧]/.test(label);
-        if (simple) { out += needBracket(n, label) ? `#[${label}]` : `#${label}`; return; }
+        const hs = "#".repeat(Math.min(3, Math.max(1, +n.getAttribute("data-lv") || 1)));
+        if (simple) { out += needBracket(n, label) ? `${hs}[${label}]` : `${hs}${label}`; return; }
         out += `⟦#${label}⟧${inner}⟦/#⟧`; return;
       }
       if (anchor === "bookmark") { out += `⟦★${label}⟧${inner}⟦/★⟧`; return; }
@@ -4759,7 +4767,7 @@ export default function MemoApp() {
   const [intake, setIntake] = useState(null);
   const openIntake = (box) => { try { if (window.matchMedia?.("(pointer: coarse)").matches) document.activeElement?.blur?.(); } catch {} openIntake0(box); };
   const openIntake0 = (box) => { if (!box.getAttribute("data-sid")) box.setAttribute("data-sid", uid()); const peek = (box.textContent || "").replace(/[\u200b\u2060-\u2064]/g, "").replace(/\s+/g, " ").trim().slice(0, 40); const cur = [...[...box.querySelectorAll(':scope > .scrap-tags [data-anchor="tag"]')].map((c) => c.getAttribute("data-label")), ...[...box.querySelectorAll(':scope > .scrap-tags [data-anchor="person"]')].map((c) => "@" + c.getAttribute("data-label"))]; setIntake({ sid: box.getAttribute("data-sid"), title: box.getAttribute("data-title") || "", peek, cur }); };
-  const makeTagChip = (name) => { const span = document.createElement("span"); span.setAttribute("data-anchor", "tag"); span.setAttribute("data-id", uid()); span.setAttribute("data-label", name); span.className = "amark amark-tag"; const [bg, fg] = colorOf(name); span.style.setProperty("--lblbg", bg); span.style.setProperty("--lblfg", fg); span.textContent = name; return span; };
+  const makeTagChip = (name, lv) => { const span = document.createElement("span"); span.setAttribute("data-anchor", "tag"); span.setAttribute("data-id", uid()); span.setAttribute("data-label", name); if (lv > 1) span.setAttribute("data-lv", String(lv)); span.className = "amark amark-tag"; const [bg, fg] = colorOf(name); span.style.setProperty("--lblbg", bg); span.style.setProperty("--lblfg", fg); span.textContent = name; return span; };
   const applyIntake = (title, tags) => {
     const sc = ed.current?.querySelector(`.scrap[data-sid="${intake?.sid}"]`); setIntake(null); if (!sc) return;
     if (title.trim()) sc.setAttribute("data-title", title.trim());
@@ -4910,13 +4918,13 @@ export default function MemoApp() {
   // ── IMPORT ───────────────────────────────────────────
   const chipHTML = (type, label, extra = "") =>
     `<span data-anchor="${type}" data-id="${uid()}" data-label="${esc(label)}" contenteditable="false" class="chip chip-${type}" ${extra}>${type === "mood" ? esc(label) : `<span class="chip-txt">${TYPE[type].mark}\u2009${esc(label)}</span>`}</span>`;
-  const markHTML = (type, label, inner) => {
+  const markHTML = (type, label, inner, lv) => {
     let style = "";
     if (type === "tag" || type === "person") { const [bg, fg] = colorOf(label); style = ` style="--lblbg:${bg};--lblfg:${fg}"`; }
     // 아토믹 라벨(내용 = 라벨)인 태그·사람은 ce=false로 (경계 입력이 안으로 빨려드는 것 방지)
     const atomic = (type === "tag" || type === "person") && inner === esc(label);
     const ce = atomic ? ` contenteditable="false"` : "";
-    return `<span data-anchor="${type}" data-id="${uid()}" data-label="${esc(label)}" class="amark amark-${type}"${style}${ce}>${inner}</span>`;
+    return `<span data-anchor="${type}" data-id="${uid()}" data-label="${esc(label)}"${lv > 1 ? ` data-lv="${lv}"` : ""} class="amark amark-${type}"${style}${ce}>${inner}</span>`;
   };
   const unesc = (t) => t.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
   const parseToHTML = (text) => {
@@ -5015,13 +5023,13 @@ export default function MemoApp() {
     // ⑤ 태그·사람 (짧은 문법): #[이름] #이름 @@[이름] @[이름] @@이름 @이름
     const B = "(^|[\\s(\\u00A0⟧>\\u2063])"; // > : 바로 앞이 이미 변환된 선·형광 등
     const NAME = "([^\\s#@=*~⟦⟧\\[\\]()<>&.,!?;:'\"“”‘’\\uE010-\\uE01A\\u2060-\\u2064]+)";
-    const tagMk = (pre, raw) => { const l = unesc(raw); return pre + markHTML("tag", l, esc(l)); };
+    const tagMk = (pre, raw, lv) => { const l = unesc(raw); return pre + markHTML("tag", l, esc(l), lv); };
     const perMk = (pre, k, raw) => { const l = unesc(raw); const [bg, fg] = colorOf(l); return `${pre}<span data-anchor="person" data-id="${uid()}" data-label="${esc(l)}" data-kind="${k === "@" ? "real" : "fic"}" class="amark amark-person" style="--lblbg:${bg};--lblfg:${fg}" contenteditable="false">${esc(l)}</span>`; };
     // 붙어 있는 태그(#[가]#[나])는 한 번에 안 잡히므로 바뀌는 게 없을 때까지 반복
     for (let pass = 0, prevH = null; pass < 8 && prevH !== h; pass++) {
       prevH = h;
-      h = h.replace(new RegExp(B + "#\\[([^\\]\\n]+)\\]", "g"), (_, pre, l) => tagMk(pre, l));
-      h = h.replace(new RegExp(B + "#" + NAME, "g"), (all, pre, l) => /^\d+$/.test(l) ? all : tagMk(pre, l));
+      h = h.replace(new RegExp(B + "(#{1,3})\\[([^\\]\\n]+)\\]", "g"), (_, pre, hs, l) => tagMk(pre, l, hs.length));
+      h = h.replace(new RegExp(B + "(#{1,3})" + NAME, "g"), (all, pre, hs, l) => /^\d+$/.test(l) ? all : tagMk(pre, l, hs.length));
       h = h.replace(new RegExp(B + "(@@?)\\[([^\\]\\n]+)\\]", "g"), (_, pre, k, l) => perMk(pre, k, l));
       h = h.replace(new RegExp(B + "(@@?)" + NAME, "g"), (_, pre, k, l) => perMk(pre, k, l));
     }
@@ -5524,6 +5532,7 @@ export default function MemoApp() {
               <button className="hm" onClick={() => setViewOnly((v) => !v)} title="보기 전용: 안 쓰고 읽기만 (키보드 안 뜸)">{viewOnly ? "✎ 쓰기로" : "👁 보기 전용"}</button>
               <div className="hm tonepick" title="화면 색">색 {[["base", "기본"], ["gyul", "귤"], ["ink", "먹"], ["night", "밤"]].map(([k, l]) => <button key={k} className={"hm-chip" + ((k === "night" ? dark : !dark && tone === k) ? " on" : "")} style={{ textDecoration: "none" }} onClick={(e) => { e.stopPropagation(); pickTone(k); }}>{l}</button>)}</div>
               <button className="hm" onClick={() => tidyFoldGaps()} title="접기와 접기 사이 빈 줄을 모두 없애 붙임 · 필요하면 접기 오른쪽 끝을 눌러 줄 열기">⇕ 접기 사이 빈 줄 붙이기</button>
+              <button className="hm" onClick={() => setScopedMain(!scopedMain)} title="##태그는 2번째 탭, ###태그는 3번째 탭 전용. 1번 탭에서도 보일지">{scopedMain ? "☑" : "☐"} ##·### 탭 전용 태그 1번 탭에서도 보기</button>
               <span className="hm-row"><span className="hm-k">⊟ 다 접기/펴기</span><button className="gbtn" onClick={() => foldAllBlocks("block")}>블럭</button><button className="gbtn" onClick={() => foldAllBlocks("scrap")}>📎 접기</button><button className="gbtn" onClick={() => foldAllBlocks("all")}>둘 다</button></span>
               <button className="hm mobile-only" onClick={() => setMobileSplit((v) => !v)} title="좌우 동시배치 ↔ 서랍">{mobileSplit ? "⿻ 패널 서랍으로" : "⿴ 패널 나란히"}</button>
               <button className="hm" onClick={() => setShowCheat(true)} title="마크다운 설명">? 쓰는 법</button>
@@ -7925,7 +7934,7 @@ function SectionView({ ed, mode, onGo, onMode, onEdited, hlMeta, foldWrap, viewO
   const [open, setOpen] = useState(() => new Set());
   const LS = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
   const [asc, setAsc0] = useState(() => LS("mmm:svAsc", false)); const setAsc = (v) => { setAsc0(v); try { localStorage.setItem("mmm:svAsc", JSON.stringify(v)); } catch {} };
-  const [fOpen, setFOpen] = useState(false); const [fSel, setFSel] = useState([]); const [fAll, setFAll] = useState(false); const [fRange, setFRange] = useState("all"); const [fFrom, setFFrom] = useState(""); const [fTo, setFTo] = useState(""); const [fMore, setFMore] = useState(false); const [fQ, setFQ] = useState("");
+  const [fOpen, setFOpen] = useState(false); const [fSel, setFSel] = useState([]); const [fEx, setFEx] = useState([]); const [fMode, setFMode] = useState("in"); const [fAll, setFAll] = useState(false); const [fRange, setFRange] = useState("all"); const [fFrom, setFFrom] = useState(""); const [fTo, setFTo] = useState(""); const [fMore, setFMore] = useState(false); const [fQ, setFQ] = useState("");
   const [pick, setPick] = useState(() => new Set()); const [fmt, setFmt0] = useState(() => LS("mmm:expFmt2", "md")); const setFmt = (v) => { setFmt0(v); try { localStorage.setItem("mmm:expFmt2", JSON.stringify(v)); } catch {} }; const [copied, setCopied] = useState(false);
   const secs = useMemo(() => {
     const root = ed?.current; if (!root) return [];
@@ -7941,7 +7950,7 @@ function SectionView({ ed, mode, onGo, onMode, onEdited, hlMeta, foldWrap, viewO
       const t2 = box.cloneNode(true); t2.querySelectorAll("br").forEach((x) => x.replaceWith("\n")); const txt = (t2.textContent || "").replace(/[\u200b\u2060-\u2064]/g, "").replace(/\n{2,}/g, "\n").trim();
       const isLine = head?.classList.contains("hr-divider");
       if (!txt && !isLine) continue;
-      const ts = new Set((isLine ? head.getAttribute("data-tags") || "" : "").split(" ").filter(Boolean)); box.querySelectorAll('[data-anchor="tag"]').forEach((c) => ts.add(c.getAttribute("data-label"))); const ps = new Set(); box.querySelectorAll('[data-anchor="person"]').forEach((c) => ps.add("@" + c.getAttribute("data-label")));
+      const ts = new Set((isLine ? head.getAttribute("data-tags") || "" : "").split(" ").filter(Boolean)); box.querySelectorAll('[data-anchor="tag"]:not(.t-blind)').forEach((c) => ts.add(c.getAttribute("data-label"))); const ps = new Set(); box.querySelectorAll('[data-anchor="person"]').forEach((c) => ps.add("@" + c.getAttribute("data-label")));
       while (box.lastChild && ((box.lastChild.nodeType === 1 && box.lastChild.tagName === "BR") || (box.lastChild.nodeType === 3 && !box.lastChild.nodeValue.replace(/[\s\u200b]/g, "")))) box.lastChild.remove();
       while (box.firstChild && ((box.firstChild.nodeType === 1 && box.firstChild.tagName === "BR") || (box.firstChild.nodeType === 3 && !box.firstChild.nodeValue.replace(/[\s\u200b]/g, "")))) box.firstChild.remove();
       const b2 = box.cloneNode(true); b2.querySelectorAll('[data-anchor="tag"],[data-anchor="person"],.scrap-tags,[data-anchor="check"]').forEach((x) => x.remove()); b2.querySelectorAll("br").forEach((x) => x.replaceWith("\n")); const ttl = (b2.textContent || "").replace(/[\u200b\u2060-\u2064]/g, "").split("\n").map((x) => x.trim()).find(Boolean) || "";
@@ -7958,9 +7967,9 @@ function SectionView({ ed, mode, onGo, onMode, onEdited, hlMeta, foldWrap, viewO
   const keys = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]);
   const inDate = (sc) => { if (fRange === "all") return true; const w = sc.when; if (!w) return false; if (fRange === "today") return w === today; if (fRange === "7") return w >= ago(6); if (fRange === "30") return w >= ago(29); if (fRange === "custom") return (!fFrom || w >= fFrom) && (!fTo || w <= fTo); return true; };
   const has = (sc, t) => sc.tags.includes(t) || sc.people.includes(t);
-  const vis = secs.filter((sc) => inDate(sc) && (!fSel.length || (fAll ? fSel.every((t) => has(sc, t)) : fSel.some((t) => has(sc, t)))));
+  const vis = secs.filter((sc) => inDate(sc) && !fEx.some((t) => has(sc, t)) && (!fSel.length || (fAll ? fSel.every((t) => has(sc, t)) : fSel.some((t) => has(sc, t)))));
   const ordered = asc ? vis : vis.slice().reverse();
-  const nFilter = fSel.length + (fRange !== "all" ? 1 : 0);
+  const nFilter = fSel.length + fEx.length + (fRange !== "all" ? 1 : 0);
   const togglePick = (i) => { const n = new Set(pick); n.has(i) ? n.delete(i) : n.add(i); setPick(n); };
   const picked = ordered.filter((sc) => pick.has(sc.i));
   const expText = () => { const L = picked.map((sc) => { const box = document.createElement("div"); box.innerHTML = sc.html; const body = cleanExportText(box, hlMeta || {}, false, { chips: true }).trim(); const head = [sc.no && "№" + sc.no, sc.name, sc.time ? sc.time.slice(0, 16) : sc.day].filter(Boolean).join(" · "); return `## ${head || "구획"}\n${body}\n`; }); const t = L.join("\n").trim() + "\n"; return fmt === "txt" ? mdToPlain(t) : t; };
@@ -7986,11 +7995,11 @@ function SectionView({ ed, mode, onGo, onMode, onEdited, hlMeta, foldWrap, viewO
         <button className="gbtn" onClick={() => onMode(mode === "cards" ? "list" : "cards")}>{mode === "cards" ? "☰ 목록" : "▦ 카드"}</button><button className="gbtn primary" onClick={() => { document.activeElement?.blur?.(); onMode("flow"); }}>✕ 흐름으로</button>
         {fOpen && <div className="sv-filter">
           <div className="sv-frow"><span className="digest-fl">날짜</span>{[["all", "전체"], ["today", "오늘"], ["7", "7일"], ["30", "30일"], ["custom", "직접"]].map(([k, l]) => <button key={k} className={"chipbtn" + (fRange === k ? " on" : "")} onClick={() => setFRange(k)}>{l}</button>)}{fRange === "custom" && <><input type="date" className="pein sv-date" value={fFrom} onChange={(e) => setFFrom(e.target.value)} aria-label="시작 날짜" /><span>~</span><input type="date" className="pein sv-date" value={fTo} onChange={(e) => setFTo(e.target.value)} aria-label="끝 날짜" /></>}</div>
-          <div className="sv-frow"><span className="digest-fl">태그·사람</span><input className="pein sv-q" value={fQ} onChange={(e) => setFQ(e.target.value)} placeholder="태그·사람 찾기" aria-label="태그·사람 찾기" />{fSel.map((t) => <button key={"s" + t} className="chipbtn on" onClick={() => setFSel(fSel.filter((x) => x !== t))} title="빼기">{t[0] === "@" ? t : "#" + t} ✕</button>)}</div>
-          <div className={"sv-frow sv-keys" + (fMore ? " more" : "")}>{(() => { const q = fQ.trim().toLowerCase().replace(/^[#@]/, ""); const pool = keys.filter((t) => !fSel.includes(t) && (!q || t.toLowerCase().replace(/^@/, "").includes(q))); return (fMore || q ? pool : pool.slice(0, 12)); })().map((t) => <button key={t} className={"chipbtn" + (fSel.includes(t) ? " on" : "")} aria-pressed={fSel.includes(t)} onClick={() => setFSel(fSel.includes(t) ? fSel.filter((x) => x !== t) : [...fSel, t])}>{t[0] === "@" ? t : "#" + t} <small>{cnt[t]}</small></button>)}{!fQ.trim() && keys.length > 12 && <button className="chipbtn" onClick={() => setFMore(!fMore)}>{fMore ? "접기 ▴" : `전체 ${keys.length}개 ▾`}</button>}</div>
-          <div className="sv-frow">{fSel.length > 1 && <button className="chipbtn on" onClick={() => setFAll(!fAll)}>{fAll ? "모두 붙은 것" : "하나라도 붙은 것"}</button>}{nFilter > 0 && <button className="gbtn" onClick={() => { setFSel([]); setFRange("all"); }}>필터 해제</button>}<button className="gbtn primary" style={{ marginLeft: "auto" }} onClick={() => setFOpen(false)}>✓ 접기</button></div>
+          <div className="sv-frow"><span className="digest-fl">태그·사람</span><input className="pein sv-q" value={fQ} onChange={(e) => setFQ(e.target.value)} placeholder="태그·사람 찾기" aria-label="태그·사람 찾기" /><span className="sv-mode" role="group" aria-label="고르면"><button className={"chipbtn" + (fMode === "in" ? " on" : "")} aria-pressed={fMode === "in"} onClick={() => setFMode("in")}>＋ 이것만</button><button className={"chipbtn" + (fMode === "ex" ? " on ex" : "")} aria-pressed={fMode === "ex"} onClick={() => setFMode("ex")}>－ 빼고</button></span>{fSel.map((t) => <button key={"s" + t} className="chipbtn on" onClick={() => setFSel(fSel.filter((x) => x !== t))} title="빼기">{t[0] === "@" ? t : "#" + t} ✕</button>)}{fEx.map((t) => <button key={"e" + t} className="chipbtn on ex" onClick={() => setFEx(fEx.filter((x) => x !== t))} title="다시 보이기">－{t[0] === "@" ? t : "#" + t} ✕</button>)}</div>
+          <div className={"sv-frow sv-keys" + (fMore ? " more" : "")}>{(() => { const q = fQ.trim().toLowerCase().replace(/^[#@]/, ""); const pool = keys.filter((t) => !fSel.includes(t) && !fEx.includes(t) && (!q || t.toLowerCase().replace(/^@/, "").includes(q))); return (fMore || q ? pool : pool.slice(0, 12)); })().map((t) => <button key={t} className={"chipbtn" + (fSel.includes(t) ? " on" : "")} aria-pressed={fSel.includes(t)} onClick={() => { if (fMode === "ex") setFEx([...fEx, t]); else setFSel(fSel.includes(t) ? fSel.filter((x) => x !== t) : [...fSel, t]); }}>{fMode === "ex" ? "－" : ""}{t[0] === "@" ? t : "#" + t} <small>{cnt[t]}</small></button>)}{!fQ.trim() && keys.length > 12 && <button className="chipbtn" onClick={() => setFMore(!fMore)}>{fMore ? "접기 ▴" : `전체 ${keys.length}개 ▾`}</button>}</div>
+          <div className="sv-frow">{fSel.length > 1 && <button className="chipbtn on" onClick={() => setFAll(!fAll)}>{fAll ? "모두 붙은 것" : "하나라도 붙은 것"}</button>}{nFilter > 0 && <button className="gbtn" onClick={() => { setFSel([]); setFEx([]); setFRange("all"); }}>필터 해제</button>}<button className="gbtn primary" style={{ marginLeft: "auto" }} onClick={() => setFOpen(false)}>✓ 접기</button></div>
         </div>}
-        {!fOpen && nFilter > 0 && <div className="sv-fsum">{fRange !== "all" && <button className="chipbtn on" onClick={() => setFRange("all")} title="빼기">{({ today: "오늘", "7": "7일", "30": "30일", custom: "직접" })[fRange] || fRange} ✕</button>}{fSel.map((t) => <button key={"q" + t} className="chipbtn on" onClick={() => setFSel(fSel.filter((x) => x !== t))} title="빼기">{t[0] === "@" ? t : "#" + t} ✕</button>)}</div>}
+        {!fOpen && nFilter > 0 && <div className="sv-fsum">{fRange !== "all" && <button className="chipbtn on" onClick={() => setFRange("all")} title="빼기">{({ today: "오늘", "7": "7일", "30": "30일", custom: "직접" })[fRange] || fRange} ✕</button>}{fSel.map((t) => <button key={"q" + t} className="chipbtn on" onClick={() => setFSel(fSel.filter((x) => x !== t))} title="빼기">{t[0] === "@" ? t : "#" + t} ✕</button>)}{fEx.map((t) => <button key={"x" + t} className="chipbtn on ex" onClick={() => setFEx(fEx.filter((x) => x !== t))} title="다시 보이기">－{t[0] === "@" ? t : "#" + t} ✕</button>)}</div>}
         {pick.size > 0 ? <div className="sv-exp-bar"><b>{picked.length}개 고름</b><button className="gbtn primary" onClick={doCopy}>{copied ? "복사됨" : "⧉ 복사"}</button><button className="gbtn" onClick={() => saveFile(`MMM_구획_${today}.${fmt === "txt" ? "txt" : "md"}`, expText())}>⤓ .{fmt === "txt" ? "txt" : "md"}</button><span className="fmtpick">{[["md", "마크다운"], ["txt", "일반 글"]].map(([k, l]) => <button key={k} className={"chipbtn" + (fmt === k ? " on" : "")} onClick={() => setFmt(k)}>{l}</button>)}</span><button className="gbtn" onClick={() => setPick(new Set(ordered.map((x) => x.i)))}>보이는 것 전부</button><button className="gbtn" onClick={() => setPick(new Set())}>해제</button></div> : (!fOpen && nFilter === 0 && <div className="sv-exp-bar sv-hint">☐를 눌러 고르면 골라서 복사·내보내기</div>)}
       </div>
       <div className={mode === "cards" ? "sv-cards" : "sv-list"} onClick={onViewClick}>
@@ -8476,6 +8485,11 @@ const CSS = `
 .amark-block[data-folded="1"] .blk-desctag{ top:50%; transform:translateY(-50%); }
 .amark-tag{ background:var(--lblbg); color:var(--lblfg); border-radius:3px; padding:0 4px 0 2px; }
 .amark-tag::before{ content:"#"; opacity:.55; font-weight:700; margin-right:1px; }
+.amark-tag[data-lv="2"]::before{ content:"##"; }
+.amark-tag[data-lv="3"]::before{ content:"###"; }
+.amark-tag[data-lv]{ outline:1px dashed color-mix(in srgb, var(--lblfg, #888) 45%, transparent); outline-offset:-1px; }
+.amark-tag.t-blind{ font-size:0 !important; padding:0 3px !important; background:transparent !important; outline:none; }
+.amark-tag.t-blind::before{ content:"#·"; font-size:11px; opacity:.35; }
 .amark-bookmark{ background:rgba(214,169,78,0.16); box-shadow:inset 0 -2px 0 rgba(214,169,78,0.95); border-radius:2px; padding:0 1px; }
 .amark-bookmark::before{ content:"★"; font-size:0.72em; color:#C99A3A; margin-right:1px; vertical-align:baseline; }
 .editor{ padding-left:34px !important; }
@@ -8927,6 +8941,8 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .sv-frow::-webkit-scrollbar{ display:none; }
 .sv-frow > *{ flex:0 0 auto; }
 .sv-keys.more{ flex-wrap:wrap; max-height:18vh; overflow-y:auto; }
+.chipbtn.on.ex{ background:#B0484E; border-color:#B0484E; color:#fff; }
+.sv-mode{ display:inline-flex; gap:2px; }
 .sv-fsum{ flex-basis:100%; display:flex; gap:4px; overflow-x:auto; scrollbar-width:none; }
 .sv-fsum > *{ flex:0 0 auto; }
 .sv-q{ width:9em; padding:2px 8px; font-size:12.5px; }
