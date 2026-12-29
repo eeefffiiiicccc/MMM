@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.52.0"; // 업데이트마다 올림
+const VERSION = "0.52.1"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -6225,7 +6225,7 @@ export default function MemoApp() {
 
       {moodEditor && <MoodEditor init={moodEditor} tags={tagList.map(([t]) => t)} people={people} onInsert={insertMood} onCancel={() => setMoodEditor(null)} />}
       {showCal && <Calendar onToggleCk={(id) => { const el = id && ed.current?.querySelector(`[data-anchor="check"][data-id="${id}"]`); if (el) toggleCheck(el); }} month={calMonth} setMonth={setCalMonth} moodsByDay={moodsByDay} tsList={index.filter((a) => a.type === "ts" && a.role !== "close")} moodMeta={moodMeta} blockList={index.filter((a) => a.type === "block")} periodList={index.filter((a) => a.type === "period")} checkList={index.filter((a) => a.type === "check")} schedList={showCal ? collectSchedsAll() : []} onJumpNode={(it) => { setShowCal(false); setTimeout(() => jumpSched(it), 30); }} ed={ed} onJump={(id) => { jump(id); setShowCal(false); }} onClose={() => setShowCal(false)} />}
-      {showDigest && <DigestModal onJumpNode={(n) => { setShowDigest(false); setTimeout(() => { if (n?.isConnected) jumpNode(n); }, 80); }} key={digestKey} initialTags={digestTags} index={index} ed={ed} moodMeta={moodMeta} bookmarkMeta={bookmarkMeta} hlMeta={hlMeta} blockMeta={blockMeta} hlNames={hlNames} onRenameHl={(slot, name) => setHlNames((o) => { const n = { ...o }; if (name) n[slot] = name; else delete n[slot]; return n; })} initialTab={digestTab} initialRange={digestRange} onMigrate={migrateChecks} onDrop={(ids) => { setShowDigest(false); setTimeout(() => dropChecks(ids), 50); }} onGatherBuy={() => { setShowDigest(false); setTimeout(gatherBuy, 50); }} onClearBought={() => { setShowDigest(false); setTimeout(clearBought, 50); }} onJump={(id) => { setShowDigest(false); jump(id); }} onHlTidy={(mode) => setHlTidy({ mode, text: exportHlTidy() })} onRecolorHl={(id, slot) => { ed.current?.querySelectorAll(`[data-hl][data-id="${id}"]`).forEach((x) => x.setAttribute("data-hl", slot)); onInput(); flash("색 바꿈"); }} onEditHl={(id) => openHlEditor(id)} onJumpHl={jumpHighlight} onOpenLink={(u) => window.open(u, "_blank", "noopener")} onClose={() => setShowDigest(false)} />}
+      {showDigest && <DigestModal archives={archives} loadArchive={loadArchive} onOpenArchive={(id, text) => { setShowDigest(false); openArchive(id, text); }} tabs={tabs.list} activeTab={tabs.active} onJumpNode={(n) => { setShowDigest(false); setTimeout(() => { if (n?.isConnected) jumpNode(n); }, 80); }} key={digestKey} initialTags={digestTags} index={index} ed={ed} moodMeta={moodMeta} bookmarkMeta={bookmarkMeta} hlMeta={hlMeta} blockMeta={blockMeta} hlNames={hlNames} onRenameHl={(slot, name) => setHlNames((o) => { const n = { ...o }; if (name) n[slot] = name; else delete n[slot]; return n; })} initialTab={digestTab} initialRange={digestRange} onMigrate={migrateChecks} onDrop={(ids) => { setShowDigest(false); setTimeout(() => dropChecks(ids), 50); }} onGatherBuy={() => { setShowDigest(false); setTimeout(gatherBuy, 50); }} onClearBought={() => { setShowDigest(false); setTimeout(clearBought, 50); }} onJump={(id) => { setShowDigest(false); jump(id); }} onHlTidy={(mode) => setHlTidy({ mode, text: exportHlTidy() })} onRecolorHl={(id, slot) => { ed.current?.querySelectorAll(`[data-hl][data-id="${id}"]`).forEach((x) => x.setAttribute("data-hl", slot)); onInput(); flash("색 바꿈"); }} onEditHl={(id) => openHlEditor(id)} onJumpHl={jumpHighlight} onOpenLink={(u) => window.open(u, "_blank", "noopener")} onClose={() => setShowDigest(false)} />}
       {hlEditor && <HlEditor data={hlEditor} hlNames={hlNames} onSave={saveHl} onCancel={() => setHlEditor(null)} onReselect={(d) => { saveHl({ ...d, slot: undefined }); const el = ed.current?.querySelector(`[data-hl][data-id="${d.id}"]`); setReselectHl({ id: d.id, slot: el?.getAttribute("data-hl") || "h1", text: (el?.textContent || "").slice(0, 20) }); setHlEditor(null); flash("새 범위를 드래그하고 확인을 누르세요"); }} />}
       {personEditor && <PersonEditor person={personEditor} tabs={tabs.list} onSave={savePerson} onCancel={() => setPersonEditor(null)} />}
       {printMode && <div className="print-exit"><span>인쇄 모드 · 다 됐으면</span><button className="gbtn" onClick={() => { try { window.print(); } catch {} }}>🖨 다시</button><button className="gbtn primary" onClick={endPrint}>✕ 인쇄 끝내기</button></div>}
@@ -6620,7 +6620,7 @@ function ArchiveViewer({ arc, onImport, onClose, tabs = [] }) {
     try { (hn.parentElement).scrollIntoView({ block: "center" }); } catch {}
     return hits.length;
   };
-  useEffect(() => { if (!arc._focus) return; const t = setTimeout(() => { const key = arc._focus.replace(/\s+/g, " ").trim().slice(0, 24); if (!findIn(key)) findIn(key.slice(0, 10)); }, 80); return () => clearTimeout(t); }, [arc]); // eslint-disable-line
+  useEffect(() => { if (!arc._focus) return; const t = setTimeout(() => { const base = arc._focus.replace(/[#@]{1,3}\S+/g, " ").replace(/\s+/g, " ").trim(); const key = base.slice(0, 24); if (!findIn(key)) if (!findIn(key.slice(0, 10))) findIn(base.split(" ").sort((x, y) => y.length - x.length)[0] || ""); }, 80); return () => clearTimeout(t); }, [arc]); // eslint-disable-line
   const tabT = tabs.find((x) => x.id === (arc.tab || "t0")) || tabs[0];
   const lastPick = useRef(null); // {range, mode, text}
   const [mode, setMode] = useState("");
@@ -7587,7 +7587,7 @@ function MoodEditor({ init, tags = [], people = [], onInsert, onCancel }) {
 
 // ── 캘린더 ───────────────────────────────────────────────
 // ── 갈무리 허브 (기간별 · 색별) ──────────────────────────
-function DigestModal({ onJumpNode, initialTags, index, ed, moodMeta, bookmarkMeta, hlMeta, blockMeta, hlNames = {}, onRenameHl, onRecolorHl, onEditHl, onHlTidy, initialTab, initialRange, onMigrate, onDrop, onGatherBuy, onClearBought, onJump, onJumpHl, onOpenLink, onClose }) {
+function DigestModal({ archives = [], loadArchive, onOpenArchive, tabs = [], activeTab, onJumpNode, initialTags, index, ed, moodMeta, bookmarkMeta, hlMeta, blockMeta, hlNames = {}, onRenameHl, onRecolorHl, onEditHl, onHlTidy, initialTab, initialRange, onMigrate, onDrop, onGatherBuy, onClearBought, onJump, onJumpHl, onOpenLink, onClose }) {
   const [tab, setTab] = useState(initialTab || "period");
   const [range, setRange] = useState(initialRange || "7"); // today | 7 | 30 | all | month | custom
   const [fTags, setFTags] = useState([]); // 선택된 필터 ["tag:라벨","person:라벨"]
@@ -7605,6 +7605,16 @@ function DigestModal({ onJumpNode, initialTags, index, ed, moodMeta, bookmarkMet
   const setCkType = (k) => { setCkType0(k); try { localStorage.setItem("mmm:ckType", k); } catch {} };
   const setCkShow = (k) => { const n = { ...ckShow, [k]: !ckShow[k] }; setCkShow0(n); try { localStorage.setItem("mmm:ckShow", JSON.stringify(n)); } catch {} };
   // 태그 내보내기
+  // 보관함 포함 태그 모아보기
+  const [tgArc, setTgArc0] = useState(() => { try { return localStorage.getItem("mmm:tgArc") === "1"; } catch { return false; } });
+  const setTgArc = (v) => { setTgArc0(v); try { localStorage.setItem("mmm:tgArc", v ? "1" : "0"); } catch {} };
+  const [tgArcAll, setTgArcAll] = useState(false);
+  const [arcLines, setArcLines] = useState(null);
+  useEffect(() => {
+    if (!tgArc || arcLines || !archives.length || !loadArchive) return; let alive = true;
+    (async () => { const out = []; for (const a of archives) { const arc = await loadArchive(a.id); if (!arc) continue; const h = document.createElement("div"); h.innerHTML = arc.html || ""; h.querySelectorAll('[data-anchor="tag"][data-lv]').forEach((c) => { const lv = +c.getAttribute("data-lv"); const idx = tabs.findIndex((t) => t.id === (a.tab || "t0")); if (lv > 1 && idx !== lv - 1) c.remove(); }); const seenK = new Set(); collectLines(h).filter((l) => l.text.trim() && !(l.node && l.node.parentElement?.closest?.('[data-anchor="block"][data-label^="🗺"]'))).forEach((l) => { const k = a.id + "|" + l.date + "|" + l.text; if (seenK.has(k)) return; seenK.add(k); out.push({ ...l, node: null, arc: a }); }); } if (alive) setArcLines((cur) => cur || out); })();
+    return () => { alive = false; };
+  }, [tgArc, archives]); // eslint-disable-line
   const [tgCopied, setTgCopied] = useState(""); const [tgOpen, setTgOpen] = useState(() => new Set()); const [tgShut, setTgShut] = useState(() => new Set()); const [tgMore, setTgMore] = useState(false); const [tgSel, setTgSel] = useState(() => initialTags || []); const [tgAll, setTgAll] = useState(false); const [tgScope, setTgScope] = useState("line"); const [tgOff, setTgOff] = useState(() => new Set()); const [tgQ, setTgQ] = useState("");
   const [ckBasis, setCkBasis] = useState("created"); // created|done|due
   const [ckRange, setCkRange] = useState("all");
@@ -7924,12 +7934,17 @@ function DigestModal({ onJumpNode, initialTags, index, ed, moodMeta, bookmarkMet
 
         {tab === "tagx" && (() => {
           const root = ed?.current; if (!root) return null;
-          const L = collectLines(root).filter((l) => l.text.trim());
+          const L0 = collectLines(root).filter((l) => l.text.trim() && !(l.node && (l.node.nodeType === 1 ? l.node : l.node.parentElement)?.closest?.('[data-anchor="block"][data-label^="🗺"]')));
+          const AL = tgArc && arcLines ? arcLines.filter((l) => tgArcAll || (l.arc.tab || "t0") === (activeTab || "t0")) : [];
+          const L = [...L0, ...AL];
+          const acnt = {}; AL.forEach((l) => new Set([...(l.tags || []), ...(l.ltags || []), ...(l.people || []).map((p) => "@" + p)]).forEach((t) => { acnt[t] = (acnt[t] || 0) + 1; }));
           const cnt = {}; L.forEach((l) => new Set([...(l.tags || []), ...(l.ltags || []), ...(l.people || []).map((p) => "@" + p)]).forEach((t) => { cnt[t] = (cnt[t] || 0) + 1; }));
           const keysAll = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]);
           const hasT = (l, t) => (t[0] === "@" ? (l.people || []).includes(t.slice(1)) : (l.tags || []).includes(t) || (l.ltags || []).includes(t));
           const secOf = (n) => { if (!n) return null; let top = n; while (top.parentNode && top.parentNode !== root) top = top.parentNode; let a = top; while (a.previousSibling && !(a.previousSibling.nodeType === 1 && (a.previousSibling.classList?.contains("hr-divider") || a.previousSibling.classList?.contains("daybreak")))) a = a.previousSibling; const head = a.previousSibling || null; const box = document.createElement("div"); for (let x = a; x && !(x.nodeType === 1 && x !== a && (x.classList?.contains("hr-divider") || x.classList?.contains("daybreak"))); x = x.nextSibling) box.appendChild(x.cloneNode(true)); return { head, box }; };
-          const groupOf = (t) => { const hit = L.filter((l) => hasT(l, t)); if (tgScope === "line") return hit.map((l) => ({ title: l.date || "", text: l.text.trim().replace(/^[•◦▪▫‣▍]\s*/, ""), node: l.node })); const seen = new Map(); hit.forEach((l) => { const s0 = secOf(l.node); if (!s0) return; const key = s0.head || "top"; if (seen.has(key)) return; const nm = s0.head?.getAttribute?.("data-name") || ""; const tm = s0.head?.getAttribute?.("data-time") || l.date || ""; seen.set(key, { title: [s0.head?.getAttribute?.("data-no") ? "№" + s0.head.getAttribute("data-no") : "", nm, tm.slice(0, 16)].filter(Boolean).join(" · "), text: cleanExportText(s0.box, hlMeta || {}, false, { chips: true }).replace(/\n{3,}/g, "\n\n").trim(), node: l.node }); }); return [...seen.values()]; };
+          const arcRow = (l) => ({ title: `🗄 ${String(l.arc.start).slice(5)}~${String(l.arc.end).slice(5)}${l.date ? " · " + l.date : ""}`, text: l.text.trim().replace(/^[•◦▪▫‣▍]\s*/, ""), node: null, arc: l.arc });
+          const groupOf = (t) => { const hit = L0.filter((l) => hasT(l, t)); const ahit = AL.filter((l) => hasT(l, t)).map(arcRow); if (tgScope === "line") return [...hit.map((l) => ({ title: l.date || "", text: l.text.trim().replace(/^[•◦▪▫‣▍]\s*/, ""), node: l.node })), ...ahit]; return [...groupOfSec(t, hit), ...ahit]; };
+          const groupOfSec = (t, hit) => { const seen = new Map(); hit.forEach((l) => { const s0 = secOf(l.node); if (!s0) return; const key = s0.head || "top"; if (seen.has(key)) return; const nm = s0.head?.getAttribute?.("data-name") || ""; const tm = s0.head?.getAttribute?.("data-time") || l.date || ""; seen.set(key, { title: [s0.head?.getAttribute?.("data-no") ? "№" + s0.head.getAttribute("data-no") : "", nm, tm.slice(0, 16)].filter(Boolean).join(" · "), text: cleanExportText(s0.box, hlMeta || {}, false, { chips: true }).replace(/\n{3,}/g, "\n\n").trim(), node: l.node }); }); return [...seen.values()]; };
           const keys = tgSel.length ? keysAll.filter((t) => tgSel.includes(t)) : keysAll;
           const groups = keys.map((t) => ({ t, items: groupOf(t) })).filter((g) => g.items.length);
           const tName = (t) => (t[0] === "@" ? t : "#" + t);
@@ -7942,18 +7957,18 @@ function DigestModal({ onJumpNode, initialTags, index, ed, moodMeta, bookmarkMet
           return <div className="digest-body">
             <div className="tgx-pick"><ChipPicker label="태그·사람" items={keysAll.map((t) => ({ key: t, text: tName(t), count: cnt[t] }))} selected={tgSel} onToggle={(k) => setTgSel(tgSel.includes(k) ? tgSel.filter((x) => x !== k) : [...tgSel, k])} onClear={() => setTgSel([])} top={8} /></div>
             <div className="digest-sum" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <span>{[["line", "줄만"], ["sec", "구획 전문"]].map(([k, n]) => <button key={k} className={"chipbtn" + (tgScope === k ? " on" : "")} onClick={() => setTgScope(k)}>{n}</button>)} <span style={{ marginLeft: 6 }}>{groups.length}개 태그 · {groups.reduce((a, g) => a + g.items.length, 0)}곳</span></span>
+              <span>{[["line", "줄만"], ["sec", "구획 전문"]].map(([k, n]) => <button key={k} className={"chipbtn" + (tgScope === k ? " on" : "")} onClick={() => setTgScope(k)}>{n}</button>)} <span style={{ marginLeft: 6 }}>{groups.length}개 태그 · {groups.reduce((a, g) => a + g.items.length, 0)}곳</span>{archives.length > 0 && <><button className={"chipbtn" + (tgArc ? " on" : "")} style={{ marginLeft: 6 }} onClick={() => setTgArc(!tgArc)} title="지난 불판(보관함)도 같이 세기">🗄 보관함 포함{tgArc && !arcLines ? " …" : ""}</button>{tgArc && <button className={"chipbtn" + (tgArcAll ? " on" : "")} style={{ fontSize: 11 }} onClick={() => setTgArcAll(!tgArcAll)}>{tgArcAll ? "모든 탭 보관분" : "이 탭 계보만"}</button>}</>}</span>
               <div className="export-bar"><button className="gbtn" onClick={() => copy(allText(), "all")}>{tgCopied === "all" ? "복사됨 ✓" : "⧉ 복사"}</button><button className="gbtn" onClick={() => setPreview({ text: fmtText(allText()) })} title="보면서 빼고·덧붙이고 복사">👁 골라 복사</button><button className="gbtn" onClick={() => saveFile(`태그_${tgSel.length ? tgSel.join("_").replace(/@/g, "") : "전체"}_${new Date().toISOString().slice(0, 10)}.${ext}`, fmtText(allText()))}>⤓ .{ext}</button><FmtPick /></div>
             </div>
             {groups.length > 3 && <div style={{ display: "flex", gap: 6, margin: "4px 0" }}><button className="gbtn" onClick={() => { setTgOpen(new Set(groups.map((g) => g.t))); setTgShut(new Set()); }}>모두 펴기</button><button className="gbtn" onClick={() => { setTgOpen(new Set()); setTgShut(new Set(groups.map((g) => g.t))); }}>모두 접기</button></div>}
             {groups.length === 0 && <div style={ST.empty}>태그가 달린 줄이 없어요.</div>}
             {groups.map((g) => (
               <div key={g.t} className="digest-sec">
-                <div className="digest-h"><button className="tgx-gh" onClick={() => toggleG(g.t)} aria-expanded={isOpen(g.t)}>{isOpen(g.t) ? "▾" : "▸"} {tName(g.t)} · {g.items.length}곳</button>
+                <div className="digest-h"><button className="tgx-gh" onClick={() => toggleG(g.t)} aria-expanded={isOpen(g.t)}>{isOpen(g.t) ? "▾" : "▸"} {tName(g.t)} · {g.items.length}곳{acnt[g.t] ? <span className="tidy-sub"> (🗄 {g.items.filter((x) => x.arc).length})</span> : null}</button>
                   <button className="gbtn" style={{ fontSize: 11, marginLeft: 6, padding: "0 6px" }} onClick={() => copy(gText(g), g.t)}>{tgCopied === g.t ? "복사됨 ✓" : "⧉ 이 태그만"}</button>
                   <button className="gbtn" style={{ fontSize: 11, marginLeft: 4, padding: "0 6px" }} onClick={() => setPreview({ text: fmtText(gText(g)) })}>👁 골라</button></div>
                 {isOpen(g.t) && g.items.map((it, i) => (
-                  <div key={i} className="digest-irow"><button className="digest-i" onClick={() => it.node && onJumpNode?.(it.node)} title="그 자리로">{it.title && <span className="digest-c" style={{ display: "block" }}>{it.title}</span>}<span className="tgx-t">{it.text}</span></button></div>
+                  <div key={i} className={"digest-irow" + (it.arc ? " from-arc" : "")}><button className="digest-i" onClick={() => { if (it.arc) onOpenArchive?.(it.arc.id, it.text); else if (it.node) onJumpNode?.(it.node); }} title={it.arc ? "보관함의 그 자리로" : "그 자리로"}>{it.title && <span className="digest-c" style={{ display: "block" }}>{it.title}</span>}<span className="tgx-t">{it.text}</span></button></div>
                 ))}
               </div>
             ))}
@@ -9046,6 +9061,7 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .roll-l{ display:flex; flex-wrap:wrap; gap:4px; padding:0 0 4px 24px; }
 .roll-l span{ font-size:11.5px; background:var(--chip-bg); border-radius:6px; padding:1px 6px; }
 .arc-g{ margin-top:6px; }
+.digest-irow.from-arc .digest-i{ opacity:.85; border-left:2px dashed var(--line); }
 .arc-gh{ font-size:12px; font-weight:700; margin:4px 0 2px; }
 .arc-find{ display:flex; gap:6px; padding:4px 14px; }
 .arc-find .gbtn{ white-space:nowrap; flex:0 0 auto; }
