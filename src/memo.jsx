@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.53.3"; // 업데이트마다 올림
+const VERSION = "0.53.4"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -4182,14 +4182,11 @@ export default function MemoApp() {
   const delPerson = (id) => { setPeople((p) => { const n = p.filter((x) => x.id !== id); savePeople(n); return n; }); };
 
   // 개별 인물 내보내기
+  // 지금 판 + 같은 탭 지난 판의 언급을 내용째(접기 포함) 모아서
   const exportPerson = (p) => {
-    const mentions = index.filter((a) => a.type === "person" && a.label === p.name);
-    const L = [`${p.kind === "real" ? "@" : "@@"}${p.name}`, ""];
-    Object.entries(p.fields || {}).forEach(([k, v]) => v && L.push(`· ${k}: ${v}`));
-    L.push("", `── 언급 (${mentions.length}) ─────────────────────`);
-    mentions.forEach((m) => L.push(`  "${m.snippet}"`));
-    const text = L.join("\n");
-    saveFile(`${p.name}_${nowStamp().slice(0, 10)}.md`, text); flash(`${p.name} 내보내기`);
+    const head = Object.entries(p.fields || {}).filter(([, v]) => v).map(([k, v]) => `· ${k}: ${v}`);
+    const text = buildCollectText(true, { type: "person", label: p.name }, null, head);
+    setReadView({ title: `${p.kind === "real" ? "@" : "@@"}${p.name} · 모아보기`, text, file: `${p.name}_${nowStamp().slice(0, 10)}` });
   };
 
   // 블럭 텍스트 (배지 제외)
@@ -4370,7 +4367,7 @@ export default function MemoApp() {
         let lines = arcCache.current.get(a.id);
         if (!lines) { const arc = await loadArchive(a.id); if (!arc) continue; const h = document.createElement("div"); h.innerHTML = arc.html || ""; h.querySelectorAll('[data-anchor="block"][data-label^="🗺"]').forEach((b) => b.remove()); h.querySelectorAll('[data-anchor="tag"][data-lv]').forEach((c) => { const lv = +c.getAttribute("data-lv"); if (lv > 1 && !(idx === lv - 1 || (idx === 0 && scopedMainRef.current))) c.remove(); }); const day = (n) => { let x = n; while (x && x.parentNode !== h) x = x.parentNode; while (x) { if (x.nodeType === 1 && x.classList?.contains("daybreak")) return (x.getAttribute("data-date") || "").replace(/^(\d{4})(\d{2})(\d{2}).*/, "$1-$2-$3").slice(0, 10); x = x.previousSibling; } return ""; };
           const seenT = new Set(); lines = [];
-          h.querySelectorAll('[data-anchor="tag"]').forEach((c) => { const t = c.getAttribute("data-label"); const tg = tagTarget(c, h, arc.hlMeta); const key = t + "|" + (tg.fold ? "f" + [...h.querySelectorAll(".scrap")].indexOf(tg.fold) : tg.full); if (seenT.has(key)) return; seenT.add(key); lines.push({ tags: [t], text: tg.title, full: tg.full, when: tg.when || day(c) }); });
+          h.querySelectorAll('[data-anchor="tag"], [data-anchor="person"]').forEach((c) => { const t = (c.getAttribute("data-anchor") === "person" ? "@" : "") + c.getAttribute("data-label"); const tg = tagTarget(c, h, arc.hlMeta); const key = t + "|" + (tg.fold ? "f" + [...h.querySelectorAll(".scrap")].indexOf(tg.fold) : tg.full); if (seenT.has(key)) return; seenT.add(key); lines.push({ tags: [t], text: tg.title, full: tg.full, when: tg.when || day(c) }); });
           arcCache.current.set(a.id, lines); }
         lines.forEach((l) => l.tags.forEach((t) => { (out[t] = out[t] || []).push({ arc: a, text: l.text, full: l.full, when: l.when }); }));
       }
@@ -5560,15 +5557,16 @@ export default function MemoApp() {
   // collect 모아보기 대상
   const [colBoards, setColBoards] = useState(null); // null = 전부, 아니면 Set(id) ("now" = 지금 판)
   const colOn = (id) => !colBoards || colBoards.has(id);
-  const collectLive = collect && colOn("now") ? [...index.filter((a) => a.type === collect.type && a.label === collect.label), ...noteTagItems.filter((a) => a.type === collect.type && a.label === collect.label)] : [];
-  const collectArc = collect && collect.type === "tag" ? (arcTags[collect.label] || []).filter((x) => colOn(x.arc.id)) : [];
+  const gatherOf = (c, boards) => { const on = (id) => !boards || boards.has(id); const live = c && on("now") ? [...index.filter((a) => a.type === c.type && a.label === c.label), ...noteTagItems.filter((a) => a.type === c.type && a.label === c.label)] : []; const arc = c && (c.type === "tag" || c.type === "person") ? (arcTags[(c.type === "person" ? "@" : "") + c.label] || []).filter((x) => on(x.arc.id)) : []; return { live, arc }; };
+  const { live: collectLive, arc: collectArc } = gatherOf(collect, colBoards);
   const collectItems = collectLive;
   const collectCount = collectLive.length + collectArc.length;
-  const buildCollectText = (full = true) => {
-    if (!collect) return "";
+  const buildCollectText = (full = true, c0 = collect, boards = colBoards, head = []) => {
+    const collect = c0; if (!collect) return "";
+    const { live: collectLive, arc: collectArc } = gatherOf(collect, boards); const collectCount = collectLive.length + collectArc.length;
     const sym = collect.type === "tag" ? "#" : collect.type === "sig" ? (Object.values(SIG).find((v) => v.name === collect.label)?.g || "✦") + " " : "@";
-    const L = [`${sym}${collect.label} · ${collectCount}곳`, ""];
-    const liveBody = (a) => { const el = ed.current?.querySelector(`[data-id="${a.id}"]`); if (full && el && collect.type === "tag") { const tg = tagTarget(el, ed.current, hlMeta); return tg.full; } return (a.note || a.context || a.snippet || "").trim(); };
+    const L = [`${sym}${collect.label} · ${collectCount}곳`, ...head, ""];
+    const liveBody = (a) => { const el = ed.current?.querySelector(`[data-id="${a.id}"]`); if (full && el && (collect.type === "tag" || collect.type === "person")) { const tg = tagTarget(el, ed.current, hlMeta); return tg.full; } return (a.note || a.context || a.snippet || "").trim(); };
     if (collectLive.length) { L.push(`## ● ${curBoard} (지금 판)`, ""); collectLive.forEach((a) => { L.push(`#${a.order}  ${liveBody(a)}${a.blockLabel ? "  (▤ " + a.blockLabel + ")" : ""}`, ""); }); }
     const byArc = {}; collectArc.forEach((x) => { (byArc[x.arc.id] = byArc[x.arc.id] || { a: x.arc, L: [] }).L.push(x); });
     Object.values(byArc).forEach(({ a, L: xs }) => { L.push(`## 🗄 ${boardOf(a)} (${a.start} ~ ${a.end})`, ""); xs.forEach((x, i) => { L.push(`#${i + 1}  ${x.when ? "[" + x.when + "] " : ""}${full ? x.full || x.text : x.text}`, ""); }); });
@@ -6228,7 +6226,7 @@ export default function MemoApp() {
             <div className="exphead">
               <b>{collect.type === "tag" ? "#" : collect.type === "sig" ? (Object.values(SIG).find((v) => v.name === collect.label)?.g || "✦") + " " : "@"}{collect.label} · {collectCount}곳</b>
               <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                <button className="gbtn" onClick={() => setReadView({ title: (collect.type === "tag" ? "#" : collect.type === "sig" ? "✦" : "@") + collect.label, text: buildCollectText() })} title="깨끗한 글로 읽기">📖 읽기</button>
+                <button className="gbtn" onClick={() => setReadView({ title: (collect.type === "tag" ? "#" : collect.type === "sig" ? "✦" : "@") + collect.label, text: buildCollectText(), file: `MMM_${collect.type}_${collect.label}_${dayKey()}` })} title="내용째 모은 글 — 전체 복사·저장">📖 읽기</button>
                 <button className="gbtn" onClick={() => copyText(buildCollectText())} title="청크 리스트 전체 복사">⧉ 복사</button>
                 <button className="gbtn" onClick={() => downloadText(buildCollectText(), `MMM_${collect.type === "tag" ? "tag" : collect.type === "sig" ? "sig" : "person"}_${collect.label}_${dayKey()}.md`)} title="마크다운 파일로 저장">⤓ .md</button>
                 <button className="gbtn" onClick={() => downloadText(mdToPlain(buildCollectText()), `MMM_${collect.type === "tag" ? "tag" : collect.type === "sig" ? "sig" : "person"}_${collect.label}_${dayKey()}.txt`)} title="일반 글 파일로 저장">⤓ .txt</button>
@@ -6236,7 +6234,7 @@ export default function MemoApp() {
                 <button className="gbtn" onClick={() => setCollect(null)}>닫기</button>
               </span>
             </div>
-            {collect.type === "tag" && lineage.length > 0 && <div className="col-boards" role="group" aria-label="판 범위">
+            {(collect.type === "tag" || collect.type === "person") && lineage.length > 0 && <div className="col-boards" role="group" aria-label="판 범위">
               <span className="tidy-sub">판</span>
               <button className={"chipbtn" + (!colBoards ? " on" : "")} onClick={() => setColBoards(null)}>전부</button>
               <button className={"chipbtn brd-now-c" + (colBoards && colBoards.has("now") ? " on" : "")} onClick={() => setColBoards((b) => { const n = new Set(b || []); if (!b) { return new Set(["now"]); } n.has("now") ? n.delete("now") : n.add("now"); return n.size ? n : null; })}>● {curBoard}</button>
@@ -6300,8 +6298,8 @@ export default function MemoApp() {
       {readView && (
         <div style={ST.overlay} onClick={() => setReadView(null)}>
           <div className="graphbox" style={{ width: "min(640px,95vw)" }} onClick={(e) => e.stopPropagation()}>
-            <div className="pehead"><span style={{ fontWeight: 700 }}>📖 {readView.title}</span><button className="gbtn" style={{ marginLeft: "auto" }} onClick={() => { navigator.clipboard?.writeText(readView.text).then(() => flash("복사됨")).catch(() => { }); }}>⧉ 복사</button><button className="gbtn" onClick={() => setReadView(null)}>닫기</button></div>
-            <div className="readview">{readView.text}</div>
+            <div className="pehead"><span style={{ fontWeight: 700 }}>📖 {readView.title}</span><button className="gbtn" style={{ marginLeft: "auto" }} onClick={() => copyText(readView.text)}>⧉ 전체 복사</button>{readView.file && <><button className="gbtn" onClick={() => downloadText(readView.text, readView.file + ".md")}>⤓ .md</button><button className="gbtn" onClick={() => downloadText(mdToPlain(readView.text), readView.file + ".txt")}>⤓ .txt</button></>}<button className="gbtn" onClick={() => setReadView(null)}>닫기</button></div>
+            <div className="readview" style={{ userSelect: "text", WebkitUserSelect: "text" }} onDoubleClick={(e) => { const r = document.createRange(); r.selectNodeContents(e.currentTarget); const sl = window.getSelection(); sl.removeAllRanges(); sl.addRange(r); }}>{readView.text}</div>
           </div>
         </div>
       )}
