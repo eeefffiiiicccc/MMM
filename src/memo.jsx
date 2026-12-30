@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.53.2"; // 업데이트마다 올림
+const VERSION = "0.53.3"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -424,6 +424,21 @@ function extractText(node, hlMeta, notes, opts) {
   return out;
 }
 // 본문/구획 하나를 평문으로. withNotes면 하이라이트 각주를 아래에 붙임.
+// 태그가 "무엇에" 붙었는지 (지금 판·지난 판 공통): 📎 안 → 그 접기, 태그뿐인 줄 → 바로 아래 접기/줄, 아니면 그 줄
+function tagTarget(chip, root, hlMeta) {
+  const sc = chip.closest?.(".scrap");
+  const lineOf = (n) => { let top = n; while (top.parentNode && top.parentNode !== root) top = top.parentNode; if (top.nodeType === 1 && /^(DIV|P)$/.test(top.tagName) && !top.classList.contains("scrap")) return [top]; const L = []; let x = top; while (x && !(x.nodeType === 1 && (x.tagName === "BR" || /^(DIV|P|HR|TABLE|UL|OL|BLOCKQUOTE|PRE)$/.test(x.tagName) || x.classList?.contains("scrap") || x.classList?.contains("daybreak") || x.getAttribute?.("data-anchor") === "block"))) { L.unshift(x); x = x.previousSibling; } x = top.nextSibling; while (x && !(x.nodeType === 1 && (x.tagName === "BR" || /^(DIV|P|HR|TABLE|UL|OL|BLOCKQUOTE|PRE)$/.test(x.tagName) || x.classList?.contains("scrap") || x.classList?.contains("daybreak") || x.getAttribute?.("data-anchor") === "block"))) { L.push(x); x = x.nextSibling; } return L; };
+  const txt = (nodes) => { const b = document.createElement("div"); nodes.forEach((n) => b.appendChild(n.cloneNode(true))); return { full: cleanExportText(b, hlMeta || {}, false, { chips: true }).trim(), bare: (() => { b.querySelectorAll("[data-anchor]").forEach((c) => c.remove()); return (b.textContent || "").replace(/\s+/g, " ").trim(); })() }; };
+  const foldOut = (f) => ({ title: "📎 " + (f.getAttribute("data-title") || "접은 글"), full: "📎 " + (f.getAttribute("data-title") || "접은 글") + "\n" + cleanExportText(f, hlMeta || {}, false, { chips: true }).trim(), when: (f.getAttribute("data-date") || "").slice(0, 16), fold: f });
+  if (sc) return foldOut(sc);
+  const line = lineOf(chip); const t = txt(line);
+  if (!t.bare) { // 태그만 있는 줄 → 아래 것
+    let x = line[line.length - 1]?.nextSibling; while (x && ((x.nodeType === 1 && x.tagName === "BR") || (x.nodeType === 3 && !x.nodeValue.trim()))) x = x.nextSibling;
+    if (x && x.nodeType === 1 && x.classList?.contains("scrap")) return foldOut(x);
+    if (x && !(x.nodeType === 1 && (x.classList?.contains("daybreak") || x.tagName === "HR"))) { const nl = lineOf(x.nodeType === 3 ? x : x.firstChild || x); const t2 = txt(nl); if (t2.bare) return { title: t2.bare.slice(0, 80), full: t.full + "\n" + t2.full, when: "" }; }
+  }
+  return { title: t.bare.slice(0, 80) || t.full.slice(0, 80), full: t.full, when: "" };
+}
 function cleanExportText(node, hlMeta, withNotes, opts) {
   if (!node) return "";
   const notes = withNotes ? [] : null;
@@ -4353,8 +4368,11 @@ export default function MemoApp() {
       const out = {}; const idx = tabs.list.findIndex((t) => t.id === tabs.active);
       for (const a of lineage) {
         let lines = arcCache.current.get(a.id);
-        if (!lines) { const arc = await loadArchive(a.id); if (!arc) continue; const h = document.createElement("div"); h.innerHTML = arc.html || ""; h.querySelectorAll('[data-anchor="block"][data-label^="🗺"]').forEach((b) => b.remove()); h.querySelectorAll('[data-anchor="tag"][data-lv]').forEach((c) => { const lv = +c.getAttribute("data-lv"); if (lv > 1 && !(idx === lv - 1 || (idx === 0 && scopedMainRef.current))) c.remove(); }); lines = collectLines(h).filter((l) => l.text.trim() && (l.tags || []).length).map((l) => ({ tags: [...new Set(l.tags)], text: l.text.trim(), when: l.date || "" })); arcCache.current.set(a.id, lines); }
-        lines.forEach((l) => l.tags.forEach((t) => { (out[t] = out[t] || []).push({ arc: a, text: l.text, when: l.when }); }));
+        if (!lines) { const arc = await loadArchive(a.id); if (!arc) continue; const h = document.createElement("div"); h.innerHTML = arc.html || ""; h.querySelectorAll('[data-anchor="block"][data-label^="🗺"]').forEach((b) => b.remove()); h.querySelectorAll('[data-anchor="tag"][data-lv]').forEach((c) => { const lv = +c.getAttribute("data-lv"); if (lv > 1 && !(idx === lv - 1 || (idx === 0 && scopedMainRef.current))) c.remove(); }); const day = (n) => { let x = n; while (x && x.parentNode !== h) x = x.parentNode; while (x) { if (x.nodeType === 1 && x.classList?.contains("daybreak")) return (x.getAttribute("data-date") || "").replace(/^(\d{4})(\d{2})(\d{2}).*/, "$1-$2-$3").slice(0, 10); x = x.previousSibling; } return ""; };
+          const seenT = new Set(); lines = [];
+          h.querySelectorAll('[data-anchor="tag"]').forEach((c) => { const t = c.getAttribute("data-label"); const tg = tagTarget(c, h, arc.hlMeta); const key = t + "|" + (tg.fold ? "f" + [...h.querySelectorAll(".scrap")].indexOf(tg.fold) : tg.full); if (seenT.has(key)) return; seenT.add(key); lines.push({ tags: [t], text: tg.title, full: tg.full, when: tg.when || day(c) }); });
+          arcCache.current.set(a.id, lines); }
+        lines.forEach((l) => l.tags.forEach((t) => { (out[t] = out[t] || []).push({ arc: a, text: l.text, full: l.full, when: l.when }); }));
       }
       if (alive) setArcTags(out);
     })();
@@ -5540,16 +5558,21 @@ export default function MemoApp() {
   const rootCls = `memoroot pal-${palette} ${dark ? "mode-dark" : "mode-light"} tone-${tone}${foldWrap ? " fold-wrap" : ""}${mobileSplit ? " force-split" : ""}`;
 
   // collect 모아보기 대상
-  const collectItems = collect ? [...index.filter((a) => a.type === collect.type && a.label === collect.label), ...noteTagItems.filter((a) => a.type === collect.type && a.label === collect.label)] : [];
-  const buildCollectText = () => {
+  const [colBoards, setColBoards] = useState(null); // null = 전부, 아니면 Set(id) ("now" = 지금 판)
+  const colOn = (id) => !colBoards || colBoards.has(id);
+  const collectLive = collect && colOn("now") ? [...index.filter((a) => a.type === collect.type && a.label === collect.label), ...noteTagItems.filter((a) => a.type === collect.type && a.label === collect.label)] : [];
+  const collectArc = collect && collect.type === "tag" ? (arcTags[collect.label] || []).filter((x) => colOn(x.arc.id)) : [];
+  const collectItems = collectLive;
+  const collectCount = collectLive.length + collectArc.length;
+  const buildCollectText = (full = true) => {
     if (!collect) return "";
     const sym = collect.type === "tag" ? "#" : collect.type === "sig" ? (Object.values(SIG).find((v) => v.name === collect.label)?.g || "✦") + " " : "@";
-    const L = [`${sym}${collect.label} · ${collectItems.length}곳`, ""];
-    collectItems.forEach((a) => {
-      const body = (a.note || a.context || a.snippet || "").trim();
-      L.push(`#${a.order}  ${body}${a.blockLabel ? "  (▤ " + a.blockLabel + ")" : ""}`);
-    });
-    return L.join("\n");
+    const L = [`${sym}${collect.label} · ${collectCount}곳`, ""];
+    const liveBody = (a) => { const el = ed.current?.querySelector(`[data-id="${a.id}"]`); if (full && el && collect.type === "tag") { const tg = tagTarget(el, ed.current, hlMeta); return tg.full; } return (a.note || a.context || a.snippet || "").trim(); };
+    if (collectLive.length) { L.push(`## ● ${curBoard} (지금 판)`, ""); collectLive.forEach((a) => { L.push(`#${a.order}  ${liveBody(a)}${a.blockLabel ? "  (▤ " + a.blockLabel + ")" : ""}`, ""); }); }
+    const byArc = {}; collectArc.forEach((x) => { (byArc[x.arc.id] = byArc[x.arc.id] || { a: x.arc, L: [] }).L.push(x); });
+    Object.values(byArc).forEach(({ a, L: xs }) => { L.push(`## 🗄 ${boardOf(a)} (${a.start} ~ ${a.end})`, ""); xs.forEach((x, i) => { L.push(`#${i + 1}  ${x.when ? "[" + x.when + "] " : ""}${full ? x.full || x.text : x.text}`, ""); }); });
+    return L.join("\n").replace(/\n{3,}/g, "\n\n");
   };
   const copyText = async (text) => {
     try { await navigator.clipboard.writeText(text); flash("복사됨 ✓"); return; } catch {}
@@ -6203,18 +6226,27 @@ export default function MemoApp() {
         <div style={ST.overlay} onClick={() => setCollect(null)}>
           <div className="collect" onClick={(e) => e.stopPropagation()}>
             <div className="exphead">
-              <b>{collect.type === "tag" ? "#" : collect.type === "sig" ? (Object.values(SIG).find((v) => v.name === collect.label)?.g || "✦") + " " : "@"}{collect.label} · {collectItems.length}곳</b>
+              <b>{collect.type === "tag" ? "#" : collect.type === "sig" ? (Object.values(SIG).find((v) => v.name === collect.label)?.g || "✦") + " " : "@"}{collect.label} · {collectCount}곳</b>
               <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <button className="gbtn" onClick={() => setReadView({ title: (collect.type === "tag" ? "#" : collect.type === "sig" ? "✦" : "@") + collect.label, text: buildCollectText() })} title="깨끗한 글로 읽기">📖 읽기</button>
                 <button className="gbtn" onClick={() => copyText(buildCollectText())} title="청크 리스트 전체 복사">⧉ 복사</button>
-                <button className="gbtn" onClick={() => downloadText(buildCollectText(), `MMM_${collect.type === "tag" ? "tag" : collect.type === "sig" ? "sig" : "person"}_${dayKey()}.md`)} title="텍스트 파일로 저장">⤓ 저장</button>
+                <button className="gbtn" onClick={() => downloadText(buildCollectText(), `MMM_${collect.type === "tag" ? "tag" : collect.type === "sig" ? "sig" : "person"}_${collect.label}_${dayKey()}.md`)} title="마크다운 파일로 저장">⤓ .md</button>
+                <button className="gbtn" onClick={() => downloadText(mdToPlain(buildCollectText()), `MMM_${collect.type === "tag" ? "tag" : collect.type === "sig" ? "sig" : "person"}_${collect.label}_${dayKey()}.txt`)} title="일반 글 파일로 저장">⤓ .txt</button>
                 {collect.type !== "sig" && <button className="gbtn" onClick={() => openMeta(collect.type, collect.label)}>더보기 ⋯</button>}
                 <button className="gbtn" onClick={() => setCollect(null)}>닫기</button>
               </span>
             </div>
+            {collect.type === "tag" && lineage.length > 0 && <div className="col-boards" role="group" aria-label="판 범위">
+              <span className="tidy-sub">판</span>
+              <button className={"chipbtn" + (!colBoards ? " on" : "")} onClick={() => setColBoards(null)}>전부</button>
+              <button className={"chipbtn brd-now-c" + (colBoards && colBoards.has("now") ? " on" : "")} onClick={() => setColBoards((b) => { const n = new Set(b || []); if (!b) { return new Set(["now"]); } n.has("now") ? n.delete("now") : n.add("now"); return n.size ? n : null; })}>● {curBoard}</button>
+              {lineage.map((a) => <button key={a.id} className={"chipbtn brd-old-c" + (colBoards && colBoards.has(a.id) ? " on" : "")} onClick={() => setColBoards((b) => { if (!b) return new Set([a.id]); const n = new Set(b); n.has(a.id) ? n.delete(a.id) : n.add(a.id); return n.size ? n : null; })}>🗄 {boardOf(a)}</button>)}
+              <span className="tidy-sub">· 복사·저장은 접기 내용까지 통째로</span>
+            </div>}
             <div className="collist">
               {collectItems.map((a) => (
-                <button key={a.id} className="colitem" onClick={() => { jump(a.id); setCollect(null); }}>
+                <button key={a.id} className="colitem" onClick={() => { if (arcMain) setArcMain(null); jump(a.id); setCollect(null); }}>
+                  {lineage.length > 0 && <span className="brd-tag now">● {curBoard}</span>}
                   <span className="colnum">#{a.order}</span>
                   <span className="colbody">
                     <span className="colctx">{a.note || a.context || a.snippet}</span>
@@ -6222,7 +6254,13 @@ export default function MemoApp() {
                   </span>
                 </button>
               ))}
-              {collectItems.length === 0 && <div style={ST.empty}>언급 없음</div>}
+              {collectArc.map((x, i) => (
+                <button key={"arc" + i} className="colitem brd-old" onClick={() => { setCollect(null); openArchive(x.arc.id, x.text); }}>
+                  <span className="brd-tag old">🗄 {boardOf(x.arc)}</span>
+                  <span className="colbody"><span className="colctx">{x.text}</span>{x.when && <span className="colblk">{x.when}</span>}</span>
+                </button>
+              ))}
+              {collectCount === 0 && <div style={ST.empty}>언급 없음</div>}
             </div>
           </div>
         </div>
@@ -7693,10 +7731,14 @@ function DigestModal({ archives = [], loadArchive, onOpenArchive, tabs = [], act
   const [tgArc, setTgArc0] = useState(() => { try { return localStorage.getItem("mmm:tgArc") !== "0"; } catch { return true; } });
   const setTgArc = (v) => { setTgArc0(v); try { localStorage.setItem("mmm:tgArc", v ? "1" : "0"); } catch {} };
   const [tgArcAll, setTgArcAll] = useState(false);
+  const [tgBoards, setTgBoards] = useState(null); // null = 전부
+  const myArcs = archives.filter((a) => tgArcAll || (a.tab || "t0") === (activeTab || "t0"));
   const [arcLines, setArcLines] = useState(null);
   useEffect(() => {
     if (!tgArc || arcLines || !archives.length || !loadArchive) return; let alive = true;
-    (async () => { const out = []; for (const a of archives) { const arc = await loadArchive(a.id); if (!arc) continue; const h = document.createElement("div"); h.innerHTML = arc.html || ""; h.querySelectorAll('[data-anchor="tag"][data-lv]').forEach((c) => { const lv = +c.getAttribute("data-lv"); const idx = tabs.findIndex((t) => t.id === (a.tab || "t0")); if (lv > 1 && idx !== lv - 1) c.remove(); }); const seenK = new Set(); collectLines(h).filter((l) => l.text.trim() && !(l.node && l.node.parentElement?.closest?.('[data-anchor="block"][data-label^="🗺"]'))).forEach((l) => { const k = a.id + "|" + l.date + "|" + l.text; if (seenK.has(k)) return; seenK.add(k); out.push({ ...l, node: null, arc: a }); }); } if (alive) setArcLines((cur) => cur || out); })();
+    (async () => { const out = []; for (const a of archives) { const arc = await loadArchive(a.id); if (!arc) continue; const h = document.createElement("div"); h.innerHTML = arc.html || ""; h.querySelectorAll('[data-anchor="tag"][data-lv]').forEach((c) => { const lv = +c.getAttribute("data-lv"); const idx = tabs.findIndex((t) => t.id === (a.tab || "t0")); if (lv > 1 && idx !== lv - 1) c.remove(); }); h.querySelectorAll('[data-anchor="block"][data-label^="🗺"]').forEach((b) => b.remove());
+      const dayOf = (n) => { let x = n; while (x && x.parentNode !== h) x = x.parentNode; while (x) { if (x.nodeType === 1 && x.classList?.contains("daybreak")) return (x.getAttribute("data-date") || "").replace(/^(\d{4})(\d{2})(\d{2}).*/, "$1-$2-$3").slice(0, 10); x = x.previousSibling; } return ""; };
+      const seenK = new Set(); h.querySelectorAll('[data-anchor="tag"], [data-anchor="person"]').forEach((c) => { const isP = c.getAttribute("data-anchor") === "person"; const lb = c.getAttribute("data-label"); const tg = tagTarget(c, h, arc.hlMeta); const k = (isP ? "@" : "#") + lb + "|" + (tg.fold ? "f" + [...h.querySelectorAll(".scrap")].indexOf(tg.fold) : tg.full); if (seenK.has(k)) return; seenK.add(k); out.push({ text: tg.title, full: tg.full, date: tg.when || dayOf(c), tags: isP ? [] : [lb], ltags: [], people: isP ? [lb] : [], node: null, arc: a }); }); } if (alive) setArcLines((cur) => cur || out); })();
     return () => { alive = false; };
   }, [tgArc, archives]); // eslint-disable-line
   const [tgCopied, setTgCopied] = useState(""); const [tgOpen, setTgOpen] = useState(() => new Set()); const [tgShut, setTgShut] = useState(() => new Set()); const [tgMore, setTgMore] = useState(false); const [tgSel, setTgSel] = useState(() => initialTags || []); const [tgAll, setTgAll] = useState(false); const [tgScope, setTgScope] = useState("line"); const [tgOff, setTgOff] = useState(() => new Set()); const [tgQ, setTgQ] = useState("");
@@ -8019,15 +8061,16 @@ function DigestModal({ archives = [], loadArchive, onOpenArchive, tabs = [], act
         {tab === "tagx" && (() => {
           const root = ed?.current; if (!root) return null;
           const L0 = collectLines(root).filter((l) => l.text.trim() && !(l.node && (l.node.nodeType === 1 ? l.node : l.node.parentElement)?.closest?.('[data-anchor="block"][data-label^="🗺"]')));
-          const AL = tgArc && arcLines ? arcLines.filter((l) => tgArcAll || (l.arc.tab || "t0") === (activeTab || "t0")) : [];
+          const AL = tgArc && arcLines ? arcLines.filter((l) => (tgArcAll || (l.arc.tab || "t0") === (activeTab || "t0")) && (!tgBoards || tgBoards.has(l.arc.id))) : [];
+          const L0on = !tgBoards || tgBoards.has("now");
           const L = [...L0, ...AL];
           const acnt = {}; AL.forEach((l) => new Set([...(l.tags || []), ...(l.ltags || []), ...(l.people || []).map((p) => "@" + p)]).forEach((t) => { acnt[t] = (acnt[t] || 0) + 1; }));
           const cnt = {}; L.forEach((l) => new Set([...(l.tags || []), ...(l.ltags || []), ...(l.people || []).map((p) => "@" + p)]).forEach((t) => { cnt[t] = (cnt[t] || 0) + 1; }));
           const keysAll = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]);
           const hasT = (l, t) => (t[0] === "@" ? (l.people || []).includes(t.slice(1)) : (l.tags || []).includes(t) || (l.ltags || []).includes(t));
           const secOf = (n) => { if (!n) return null; let top = n; while (top.parentNode && top.parentNode !== root) top = top.parentNode; let a = top; while (a.previousSibling && !(a.previousSibling.nodeType === 1 && (a.previousSibling.classList?.contains("hr-divider") || a.previousSibling.classList?.contains("daybreak")))) a = a.previousSibling; const head = a.previousSibling || null; const box = document.createElement("div"); for (let x = a; x && !(x.nodeType === 1 && x !== a && (x.classList?.contains("hr-divider") || x.classList?.contains("daybreak"))); x = x.nextSibling) box.appendChild(x.cloneNode(true)); return { head, box }; };
-          const arcRow = (l) => ({ title: `🗄 ${boardName((tabs.find((t) => t.id === (l.arc.tab || "t0")) || tabs[0] || {}).name, l.arc.start)}${l.date ? " · " + l.date : ""}`, text: l.text.trim().replace(/^[•◦▪▫‣▍]\s*/, ""), node: null, arc: l.arc });
-          const groupOf = (t) => { const hit = L0.filter((l) => hasT(l, t)); const ahit = AL.filter((l) => hasT(l, t)).map(arcRow); if (tgScope === "line") return [...hit.map((l) => ({ title: `● ${curBoard}${l.date ? " · " + l.date : ""}`, text: l.text.trim().replace(/^[•◦▪▫‣▍]\s*/, ""), node: l.node })), ...ahit]; return [...groupOfSec(t, hit), ...ahit]; };
+          const arcRow = (l) => ({ title: `🗄 ${boardName((tabs.find((t) => t.id === (l.arc.tab || "t0")) || tabs[0] || {}).name, l.arc.start)}${l.date ? " · " + l.date : ""}`, text: (tgScope === "line" ? l.text : l.full || l.text).trim().replace(/^[•◦▪▫‣▍]\s*/, ""), node: null, arc: l.arc });
+          const groupOf = (t) => { const hit = L0on ? L0.filter((l) => hasT(l, t)) : []; const ahit = AL.filter((l) => hasT(l, t)).map(arcRow); if (tgScope === "line") return [...hit.map((l) => ({ title: `● ${curBoard}${l.date ? " · " + l.date : ""}`, text: l.text.trim().replace(/^[•◦▪▫‣▍]\s*/, ""), node: l.node })), ...ahit]; return [...groupOfSec(t, hit), ...ahit]; };
           const groupOfSec = (t, hit) => { const seen = new Map(); hit.forEach((l) => { const s0 = secOf(l.node); if (!s0) return; const key = s0.head || "top"; if (seen.has(key)) return; const nm = s0.head?.getAttribute?.("data-name") || ""; const tm = s0.head?.getAttribute?.("data-time") || l.date || ""; seen.set(key, { title: [s0.head?.getAttribute?.("data-no") ? "№" + s0.head.getAttribute("data-no") : "", nm, tm.slice(0, 16)].filter(Boolean).join(" · "), text: cleanExportText(s0.box, hlMeta || {}, false, { chips: true }).replace(/\n{3,}/g, "\n\n").trim(), node: l.node }); }); return [...seen.values()]; };
           const keys = tgSel.length ? keysAll.filter((t) => tgSel.includes(t)) : keysAll;
           const groups = keys.map((t) => ({ t, items: groupOf(t) })).filter((g) => g.items.length);
@@ -8042,6 +8085,12 @@ function DigestModal({ archives = [], loadArchive, onOpenArchive, tabs = [], act
             <div className="tgx-pick"><ChipPicker label="태그·사람" items={keysAll.map((t) => ({ key: t, text: tName(t), count: cnt[t] }))} selected={tgSel} onToggle={(k) => setTgSel(tgSel.includes(k) ? tgSel.filter((x) => x !== k) : [...tgSel, k])} onClear={() => setTgSel([])} top={8} /></div>
             <div className="digest-sum" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <span>{[["line", "줄만"], ["sec", "구획 전문"]].map(([k, n]) => <button key={k} className={"chipbtn" + (tgScope === k ? " on" : "")} onClick={() => setTgScope(k)}>{n}</button>)} <span style={{ marginLeft: 6 }}>{groups.length}개 태그 · {groups.reduce((a, g) => a + g.items.length, 0)}곳</span>{archives.length > 0 && <><button className={"chipbtn" + (tgArc ? " on" : "")} style={{ marginLeft: 6 }} onClick={() => setTgArc(!tgArc)} title="지난 불판(보관함)도 같이 세기">🗄 보관함 포함{tgArc && !arcLines ? " …" : ""}</button>{tgArc && <button className={"chipbtn" + (tgArcAll ? " on" : "")} style={{ fontSize: 11 }} onClick={() => setTgArcAll(!tgArcAll)}>{tgArcAll ? "모든 탭 보관분" : "이 탭 계보만"}</button>}</>}</span>
+                {tgArc && myArcs.length > 0 && <div className="col-boards" role="group" aria-label="판 범위" style={{ padding: "4px 0", border: 0 }}>
+                  <span className="tidy-sub">판</span>
+                  <button className={"chipbtn" + (!tgBoards ? " on" : "")} onClick={() => setTgBoards(null)}>전부</button>
+                  <button className={"chipbtn brd-now-c" + (tgBoards && tgBoards.has("now") ? " on" : "")} onClick={() => setTgBoards((b) => { if (!b) return new Set(["now"]); const n = new Set(b); n.has("now") ? n.delete("now") : n.add("now"); return n.size ? n : null; })}>● {curBoard || "지금 판"}</button>
+                  {myArcs.map((a) => <button key={a.id} className={"chipbtn brd-old-c" + (tgBoards && tgBoards.has(a.id) ? " on" : "")} onClick={() => setTgBoards((b) => { if (!b) return new Set([a.id]); const n = new Set(b); n.has(a.id) ? n.delete(a.id) : n.add(a.id); return n.size ? n : null; })}>🗄 {boardName((tabs.find((t) => t.id === (a.tab || "t0")) || tabs[0] || {}).name, a.start)}</button>)}
+                </div>}
               <div className="export-bar"><button className="gbtn" onClick={() => copy(allText(), "all")}>{tgCopied === "all" ? "복사됨 ✓" : "⧉ 복사"}</button><button className="gbtn" onClick={() => setPreview({ text: fmtText(allText()) })} title="보면서 빼고·덧붙이고 복사">👁 골라 복사</button><button className="gbtn" onClick={() => saveFile(`태그_${tgSel.length ? tgSel.join("_").replace(/@/g, "") : "전체"}_${new Date().toISOString().slice(0, 10)}.${ext}`, fmtText(allText()))}>⤓ .{ext}</button><FmtPick /></div>
             </div>
             {groups.length > 3 && <div style={{ display: "flex", gap: 6, margin: "4px 0" }}><button className="gbtn" onClick={() => { setTgOpen(new Set(groups.map((g) => g.t))); setTgShut(new Set()); }}>모두 펴기</button><button className="gbtn" onClick={() => { setTgOpen(new Set()); setTgShut(new Set(groups.map((g) => g.t))); }}>모두 접기</button></div>}
@@ -9172,6 +9221,10 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .brd-tag.now{ color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
 .brd-tag.old{ color:#6B5D33; background:#F2E9C9; }
 .taginner-i.brd-old{ opacity:.88; }
+.col-boards{ display:flex; gap:4px; flex-wrap:wrap; align-items:center; padding:6px 12px; border-bottom:1px solid var(--line); }
+.chipbtn.brd-now-c.on{ background:var(--accent); border-color:var(--accent); color:#fff; }
+.chipbtn.brd-old-c.on{ background:#E2D29A; border-color:#D9C98F; color:#4A3F1C; }
+.colitem.brd-old{ background:color-mix(in srgb, #F6EFD9 45%, transparent); }
 .digest-irow.from-arc .digest-i{ opacity:.9; border-left:3px solid #E2D29A; background:color-mix(in srgb, #F6EFD9 40%, transparent); }
 .digest-irow:not(.from-arc) .digest-i .digest-c{ color:var(--accent); }
 .arc-gh{ font-size:12px; font-weight:700; margin:4px 0 2px; }
