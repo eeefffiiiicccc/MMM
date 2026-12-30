@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, Fragment } from "react";
 
-const VERSION = "0.53.6"; // 업데이트마다 올림
+const VERSION = "0.54.0"; // 업데이트마다 올림
 const BUILD = "2026-12-27"; // 빌드 날짜 (VERSION과 같이 올림)
 
 // ── 저장 키 ─────────────────────────────────────────────
@@ -4188,8 +4188,7 @@ export default function MemoApp() {
   // 지금 판 + 같은 탭 지난 판의 언급을 내용째(접기 포함) 모아서
   const exportPerson = (p) => {
     const head = Object.entries(p.fields || {}).filter(([, v]) => v).map(([k, v]) => `· ${k}: ${v}`);
-    const text = buildCollectText(true, { type: "person", label: p.name }, null, head);
-    setReadView({ title: `${p.kind === "real" ? "@" : "@@"}${p.name} · 모아보기`, text, file: `${p.name}_${nowStamp().slice(0, 10)}` });
+    openMerged({ type: "person", label: p.name, kind: p.kind }, null, head);
   };
 
   // 블럭 텍스트 (배지 제외)
@@ -4378,7 +4377,7 @@ export default function MemoApp() {
     })();
     return () => { alive = false; };
   }, [archives, tabs.active, scopedMain]); // eslint-disable-line
-  const tagList = (() => { const m = {}; [...index.filter((a) => a.type === "tag"), ...noteTagItems.filter((a) => a.type === "tag")].forEach((a) => (m[a.label] = (m[a.label] || 0) + 1)); Object.entries(arcTags).forEach(([l, L]) => { m[l] = (m[l] || 0) + L.length; }); return Object.entries(m).sort((a, b) => b[1] - a[1]); })();
+  const tagList = (() => { const m = {}; [...index.filter((a) => a.type === "tag"), ...noteTagItems.filter((a) => a.type === "tag")].forEach((a) => (m[a.label] = (m[a.label] || 0) + 1)); Object.entries(arcTags).forEach(([l, L]) => { if (l[0] === "@") return; m[l] = (m[l] || 0) + L.length; }); return Object.entries(m).sort((a, b) => b[1] - a[1]); })();
   const tagListAll = tagList;
   ALL_TAGS = tagList.filter(([l]) => visTab(tagMeta[l]?.vis)).map(([l]) => l);
   const personMentions = (() => { const m = {}; index.filter((a) => a.type === "person").forEach((a) => (m[a.label] = (m[a.label] || 0) + 1)); return m; })();
@@ -5569,11 +5568,20 @@ export default function MemoApp() {
     const { live: collectLive, arc: collectArc } = gatherOf(collect, boards); const collectCount = collectLive.length + collectArc.length;
     const sym = collect.type === "tag" ? "#" : collect.type === "sig" ? (Object.values(SIG).find((v) => v.name === collect.label)?.g || "✦") + " " : "@";
     const L = [`${sym}${collect.label} · ${collectCount}곳`, ...head, ""];
-    const liveBody = (a) => { const el = ed.current?.querySelector(`[data-id="${a.id}"]`); if (full && el && (collect.type === "tag" || collect.type === "person")) { const tg = tagTarget(el, ed.current, hlMeta); return tg.full; } return (a.note || a.context || a.snippet || "").trim(); };
-    if (collectLive.length) { L.push(`## ● ${curBoard} (지금 판)`, ""); collectLive.forEach((a) => { L.push(`#${a.order}  ${liveBody(a)}${a.blockLabel ? "  (▤ " + a.blockLabel + ")" : ""}`, ""); }); }
+    // 한 엔진·한 모양: 판마다 "## 판", 그 아래 붙은 곳(접기·블럭·줄)마다 — 제목만이면 "- [때] 제목", 본문이면 "### [때] 제목" + 본문
+    const seenL = new Set(); const liveRows = [];
+    collectLive.forEach((a) => { const el = ed.current?.querySelector(`[data-id="${a.id}"]`); if (el && (collect.type === "tag" || collect.type === "person")) { const tg = tagTarget(el, ed.current, hlMeta); const k = tg.fold || tg.full; if (seenL.has(k)) return; seenL.add(k); liveRows.push({ when: tg.when || a.when || "", text: tg.title || "(태그만 있는 줄)", full: tg.full }); } else liveRows.push({ when: a.when || "", text: (a.note || a.context || a.snippet || "").trim(), full: (a.note || a.context || a.snippet || "").trim() }); });
+    const row = (x) => full ? `### ${x.when ? "[" + x.when + "] " : ""}${x.text}\n${(x.full || x.text).replace(new RegExp("^" + x.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\n?"), "").trim()}\n` : `- ${x.when ? "[" + x.when + "] " : ""}${x.text}`;
+    if (liveRows.length) { L.push(`## ● ${curBoard} (지금 판) · ${liveRows.length}곳`, ""); liveRows.forEach((x) => L.push(row(x))); L.push(""); }
     const byArc = {}; collectArc.forEach((x) => { (byArc[x.arc.id] = byArc[x.arc.id] || { a: x.arc, L: [] }).L.push(x); });
-    Object.values(byArc).forEach(({ a, L: xs }) => { L.push(`## 🗄 ${boardOf(a)} (${a.start} ~ ${a.end})`, ""); xs.forEach((x, i) => { L.push(`#${i + 1}  ${x.when ? "[" + x.when + "] " : ""}${full ? x.full || x.text : x.text}`, ""); }); });
-    return L.join("\n").replace(/\n{3,}/g, "\n\n");
+    Object.values(byArc).forEach(({ a, L: xs }) => { L.push(`## 🗄 ${boardOf(a)} (${a.start} ~ ${a.end}) · ${xs.length}곳`, ""); xs.forEach((x) => L.push(row(x))); L.push(""); });
+    L[0] = `${sym}${collect.label} · ${liveRows.length + collectArc.length}곳`;
+    return L.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+  };
+  // 합친 창: 제목만 / 본문 전환 + 전문 복사 + 파일
+  const openMerged = (c, boards, head = []) => {
+    const sym = c.type === "tag" ? "#" : c.type === "sig" ? "✦" : c.kind === "fic" ? "@@" : "@";
+    setReadView((rv) => ({ title: `${sym}${c.label} · 합쳐 보기`, body: buildCollectText(true, c, boards, head), titles: buildCollectText(false, c, boards, head), mode: rv?.c && rv.c.label === c.label ? rv.mode : "body", file: `MMM_${c.type}_${c.label}_${dayKey()}`, c, boards, head }));
   };
   const copyText = async (text) => {
     try { await navigator.clipboard.writeText(text); flash("복사됨 ✓"); return; } catch {}
@@ -5975,7 +5983,7 @@ export default function MemoApp() {
                       <div key={label} className="tagitem">
                         <div className="tagrow">
                           <button className="tfbtn" style={{ opacity: 0.6 }} title="이름 바꾸기 · 다른 태그로 덮어쓰기 · 보이는 탭 · 지우기" onClick={() => setTagEdit(label)}>✎</button>
-                          <button className="tfbtn" title={`#${label} 모아서 내보내기`} aria-label={`#${label} 내보내기`} onClick={() => openTagExport([label])}>⤓</button>
+                          <button className="tfbtn" title={`#${label} 모아서 내보내기`} aria-label={`#${label} 내보내기`} onClick={() => openMerged({ type: "tag", label }, null)}>⤓</button>
                           <button className={"tfbtn" + (tagFilter[label] ? " " + tagFilter[label] : "")} title="보기 → 숨김 → 이것만" onClick={() => cycleTF(label)}>{tagFilter[label] === "hide" ? "⊘" : tagFilter[label] === "only" ? "◉" : "👁"}</button>
                           <button className="taglabel" style={{ background: bg, color: fg }} onClick={() => setExpanded((e) => ({ ...e, [key]: !e[key] }))}>
                             <span className="tgcaret">{open ? "▼" : "▶"}</span># {label} <span className="tct" title={arcTags[label] ? `지금 판 ${count - arcTags[label].length} + 지난 판 ${arcTags[label].length}` : ""}>{count}</span>
@@ -6067,7 +6075,7 @@ export default function MemoApp() {
                   return (
                     <div key={p.id} className="pcard">
                       <div className="pctop">
-                        <button className="tfbtn" title={`@${p.name} 모아서 내보내기`} aria-label={`@${p.name} 내보내기`} onClick={() => openTagExport(["@" + p.name])}>⤓</button>
+                        <button className="tfbtn" title={`@${p.name} 모아서 내보내기`} aria-label={`@${p.name} 내보내기`} onClick={() => openMerged({ type: "person", label: p.name, kind: p.kind }, null)}>⤓</button>
                         <button className={"tfbtn" + (tagFilter["@" + p.name] ? " " + tagFilter["@" + p.name] : "")} title="보기 → 숨김 → 이것만" onClick={() => cycleTF("@" + p.name)}>{tagFilter["@" + p.name] === "hide" ? "⊘" : tagFilter["@" + p.name] === "only" ? "◉" : "👁"}</button>
                         <button className="plabel" style={{ background: bg, color: fg }} onClick={() => setExpanded((e) => ({ ...e, [key]: !e[key] }))}>
                           <span className="tgcaret">{open ? "▼" : "▶"}</span>{p.kind === "real" ? "@" : "@@"}{p.name || "(이름없음)"} <span className="tct">{personMentions[p.name] || 0}</span>
@@ -6229,10 +6237,9 @@ export default function MemoApp() {
             <div className="exphead">
               <b>{collect.type === "tag" ? "#" : collect.type === "sig" ? (Object.values(SIG).find((v) => v.name === collect.label)?.g || "✦") + " " : "@"}{collect.label} · {collectCount}곳</b>
               <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                <button className="gbtn" onClick={() => setReadView({ title: (collect.type === "tag" ? "#" : collect.type === "sig" ? "✦" : "@") + collect.label, text: buildCollectText(), file: `MMM_${collect.type}_${collect.label}_${dayKey()}` })} title="내용째 모은 글 — 전체 복사·저장">📖 읽기</button>
-                <button className="gbtn" onClick={() => copyText(buildCollectText())} title="청크 리스트 전체 복사">⧉ 복사</button>
-                <button className="gbtn" onClick={() => downloadText(buildCollectText(), `MMM_${collect.type === "tag" ? "tag" : collect.type === "sig" ? "sig" : "person"}_${collect.label}_${dayKey()}.md`)} title="마크다운 파일로 저장">⤓ .md</button>
-                <button className="gbtn" onClick={() => downloadText(mdToPlain(buildCollectText()), `MMM_${collect.type === "tag" ? "tag" : collect.type === "sig" ? "sig" : "person"}_${collect.label}_${dayKey()}.txt`)} title="일반 글 파일로 저장">⤓ .txt</button>
+                <button className="gbtn" onClick={() => copyText(buildCollectText(false))} title="붙은 곳 제목만 목록으로 복사">≡ 제목만 복사</button>
+                <button className="gbtn primary" onClick={() => copyText(buildCollectText(true))} title="고른 판의 본문을 통째로 복사">⧉ 본문 복사</button>
+                <button className="gbtn" onClick={() => openMerged(collect, colBoards)} title="합친 창으로 열기 — 전문 복사·.md·.txt">⤓ 내보내기</button>
                 {collect.type !== "sig" && <button className="gbtn" onClick={() => openMeta(collect.type, collect.label)}>더보기 ⋯</button>}
                 <button className="gbtn" onClick={() => setCollect(null)}>닫기</button>
               </span>
@@ -6293,7 +6300,8 @@ export default function MemoApp() {
               <rect x="18" y="15" width="8" height="8" rx="2" fill="#FFCBA4" transform="rotate(-6 22 19)" />
             </svg>
             <div style={{ fontWeight: 800, fontSize: 18, letterSpacing: 0.5 }}>MESSY MEMORY MAP</div>
-            <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 12 }}>v{VERSION} · 빌드 {BUILD}</div>
+            <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 12 }}>v{VERSION} · 빌드 {BUILD}{/\/v\/[^/]+\//.test(location.pathname) ? " · 🕰 이전 버전으로 여는 중" : ""}</div>
+            <VersionList />
             <div className="pebtns" style={{ justifyContent: "center" }}><button className="gbtn primary" onClick={() => setShowAbout(false)}>닫기</button></div>
           </div>
         </div>
@@ -6301,8 +6309,17 @@ export default function MemoApp() {
       {readView && (
         <div style={ST.overlay} onClick={() => setReadView(null)}>
           <div className="graphbox" style={{ width: "min(640px,95vw)" }} onClick={(e) => e.stopPropagation()}>
-            <div className="pehead"><span style={{ fontWeight: 700 }}>📖 {readView.title}</span><button className="gbtn" style={{ marginLeft: "auto" }} onClick={() => copyText(readView.text)}>⧉ 전체 복사</button>{readView.file && <><button className="gbtn" onClick={() => downloadText(readView.text, readView.file + ".md")}>⤓ .md</button><button className="gbtn" onClick={() => downloadText(mdToPlain(readView.text), readView.file + ".txt")}>⤓ .txt</button></>}<button className="gbtn" onClick={() => setReadView(null)}>닫기</button></div>
-            <div className="readview" style={{ userSelect: "text", WebkitUserSelect: "text" }} onDoubleClick={(e) => { const r = document.createRange(); r.selectNodeContents(e.currentTarget); const sl = window.getSelection(); sl.removeAllRanges(); sl.addRange(r); }}>{readView.text}</div>
+            <div className="pehead"><span style={{ fontWeight: 700 }}>📖 {readView.title}</span><button className="gbtn" style={{ marginLeft: "auto" }} onClick={() => copyText(readView.body != null ? (readView.mode === "titles" ? readView.titles : readView.body) : readView.text)}>⧉ 전체 복사</button>{readView.file && <><button className="gbtn" onClick={() => downloadText(readView.body != null ? (readView.mode === "titles" ? readView.titles : readView.body) : readView.text, readView.file + ".md")}>⤓ .md</button><button className="gbtn" onClick={() => downloadText(mdToPlain(readView.body != null ? (readView.mode === "titles" ? readView.titles : readView.body) : readView.text), readView.file + ".txt")}>⤓ .txt</button></>}<button className="gbtn" onClick={() => setReadView(null)}>닫기</button></div>
+            {readView.body != null && <div className="rv-bar">
+              <span className="arc-vm" role="group" aria-label="보기">{[["body", "본문 전체"], ["titles", "제목만"]].map(([k, l]) => <button key={k} className={"chipbtn" + (readView.mode === k ? " on" : "")} aria-pressed={readView.mode === k} onClick={() => setReadView({ ...readView, mode: k })}>{l}</button>)}</span>
+              <span className="tidy-sub">{(readView.mode === "titles" ? readView.titles : readView.body).length.toLocaleString()}자</span>
+            </div>}
+            {readView.c && lineage.length > 0 && <div className="col-boards" role="group" aria-label="판 범위">
+              <span className="tidy-sub">판</span>
+              <button className={"chipbtn" + (!readView.boards ? " on" : "")} onClick={() => openMerged(readView.c, null, readView.head)}>전부 합치기</button>
+              {[["now", `● ${curBoard}`], ...lineage.map((a) => [a.id, `🗄 ${boardOf(a)}`])].map(([id, lb]) => <button key={id} className={"chipbtn " + (id === "now" ? "brd-now-c" : "brd-old-c") + (readView.boards && readView.boards.has(id) ? " on" : "")} onClick={() => { const b = readView.boards; let n; if (!b) n = new Set([id]); else { n = new Set(b); n.has(id) ? n.delete(id) : n.add(id); if (!n.size) n = null; } openMerged(readView.c, n, readView.head); }}>{lb}</button>)}
+            </div>}
+            <div className="readview" style={{ userSelect: "text", WebkitUserSelect: "text" }} onDoubleClick={(e) => { const r = document.createRange(); r.selectNodeContents(e.currentTarget); const sl = window.getSelection(); sl.removeAllRanges(); sl.addRange(r); }}>{readView.body != null ? (readView.mode === "titles" ? readView.titles : readView.body) : readView.text}</div>
           </div>
         </div>
       )}
@@ -6710,6 +6727,23 @@ function PanCenter({ range, chars, storeUse, lastBackup, archives, onBackup, onB
 
 // ── 옛 불판 보기 (읽기 전용) ────────────────────────────────
 // 한 번 탭: 요소(점선 사이) · 한 번 더: 구획(중요선·날짜선 사이) → 가져오기
+// 되돌리기: 배포할 때마다 v/버전/ 에 남는 이전 앱 (데이터는 같이 씀)
+function VersionList() {
+  const [list, setList] = useState(null); const [open, setOpen] = useState(false);
+  const root = (() => { const m = location.pathname.match(/^(.*?\/)v\/[^/]+\//); return m ? m[1] : location.pathname.replace(/[^/]*$/, ""); })();
+  useEffect(() => { if (!open || list) return; fetch(root + "versions.json", { cache: "no-store" }).then((r) => r.ok ? r.json() : []).then((L) => setList(Array.isArray(L) ? L : [])).catch(() => setList([])); }, [open]); // eslint-disable-line
+  if (location.protocol === "file:") return null;
+  return (
+    <div style={{ textAlign: "left", margin: "0 0 10px", fontSize: 12.5 }}>
+      <button className="gbtn" onClick={() => setOpen(!open)}>🕰 이전 버전으로 열기 {open ? "▴" : "▾"}</button>
+      {open && <div style={{ marginTop: 6 }}>
+        <div className="tidy-sub" style={{ marginBottom: 4 }}>새 버전이 이상할 때 잠깐 쓰는 용도예요. 글은 그대로 보이지만, 이전 버전에서 고치면 그 뒤에 생긴 표시(새 체크 기호 등)가 빠질 수 있어요.</div>
+        <a className="gbtn" style={{ display: "inline-block", marginRight: 4, textDecoration: "none" }} href={root}>● 최신</a>
+        {list === null ? <span className="tidy-sub">불러오는 중…</span> : list.length === 0 ? <span className="tidy-sub">보관본 없음</span> : list.map((v) => <a key={v} className="gbtn" style={{ display: "inline-block", margin: "2px 4px 2px 0", textDecoration: "none", fontWeight: v === VERSION ? 700 : 400 }} href={`${root}v/${v}/`}>v{v}{v === VERSION ? " (지금)" : ""}</a>)}
+      </div>}
+    </div>
+  );
+}
 function ArchiveViewer({ arc, onImport, onClose, tabs = [], inline, board, mode: vmode = "flow", onMode, foldWrap }) {
   const [barMin, setBarMin] = useState(false); const [findOpen, setFindOpen] = useState(false);
   const ref = useRef(null);
@@ -8081,6 +8115,7 @@ function DigestModal({ archives = [], loadArchive, onOpenArchive, tabs = [], act
           const tName = (t) => (t[0] === "@" ? t : "#" + t);
           const gText = (g) => tgScope === "line" ? [`## ${tName(g.t)} (${g.items.length})`, "", ...g.items.map((it) => `### ${it.title || ""}\n${(it.full || it.text || "").trim()}\n`)].join("\n") : [`## ${tName(g.t)} (${g.items.length})`, ...g.items.map((it) => `### ${it.title || "구획"}\n${it.text}\n`)].join("\n");
           const allText = () => groups.map(gText).join("\n\n") + "\n";
+          const titlesText = () => groups.map((g) => [`## ${tName(g.t)} (${g.items.length})`, ...g.items.map((it) => `- ${it.title ? "[" + it.title + "] " : ""}${it.text.split("\n")[0].slice(0, 120)}`)].join("\n")).join("\n\n") + "\n";
           const copy = (t, k) => { const v = fmtText(t); let ok = false; try { const ta = document.createElement("textarea"); ta.value = v; document.body.appendChild(ta); ta.select(); ok = document.execCommand("copy"); ta.remove(); } catch {} if (!ok) navigator.clipboard?.writeText(v); setTgCopied(k); setTimeout(() => setTgCopied(""), 1400); };
           const ext = expFmt === "txt" ? "txt" : "md";
           const isOpen = (t) => tgOpen.has(t) || (groups.length <= 3 && !tgShut.has(t));
@@ -8095,7 +8130,7 @@ function DigestModal({ archives = [], loadArchive, onOpenArchive, tabs = [], act
                   <button className={"chipbtn brd-now-c" + (tgBoards && tgBoards.has("now") ? " on" : "")} onClick={() => setTgBoards((b) => { if (!b) return new Set(["now"]); const n = new Set(b); n.has("now") ? n.delete("now") : n.add("now"); return n.size ? n : null; })}>● {curBoard || "지금 판"}</button>
                   {myArcs.map((a) => <button key={a.id} className={"chipbtn brd-old-c" + (tgBoards && tgBoards.has(a.id) ? " on" : "")} onClick={() => setTgBoards((b) => { if (!b) return new Set([a.id]); const n = new Set(b); n.has(a.id) ? n.delete(a.id) : n.add(a.id); return n.size ? n : null; })}>🗄 {boardName((tabs.find((t) => t.id === (a.tab || "t0")) || tabs[0] || {}).name, a.start)}</button>)}
                 </div>}
-              <div className="export-bar"><button className="gbtn" onClick={() => copy(allText(), "all")}>{tgCopied === "all" ? "복사됨 ✓" : "⧉ 복사"}</button><button className="gbtn" onClick={() => setPreview({ text: fmtText(allText()) })} title="보면서 빼고·덧붙이고 복사">👁 골라 복사</button><button className="gbtn" onClick={() => saveFile(`태그_${tgSel.length ? tgSel.join("_").replace(/@/g, "") : "전체"}_${new Date().toISOString().slice(0, 10)}.${ext}`, fmtText(allText()))}>⤓ .{ext}</button><FmtPick /></div>
+              <div className="export-bar"><button className="gbtn" onClick={() => copy(titlesText(), "titles")} title="붙은 곳 제목만 목록으로">{tgCopied === "titles" ? "복사됨 ✓" : "≡ 제목만 복사"}</button><button className="gbtn primary" onClick={() => copy(allText(), "all")} title="본문 통째로">{tgCopied === "all" ? "복사됨 ✓" : "⧉ 본문 복사"}</button><button className="gbtn" onClick={() => setPreview({ text: fmtText(allText()) })} title="보면서 빼고·덧붙이고 복사">👁 골라 복사</button><button className="gbtn" onClick={() => saveFile(`태그_${tgSel.length ? tgSel.join("_").replace(/@/g, "") : "전체"}_${new Date().toISOString().slice(0, 10)}.${ext}`, fmtText(allText()))}>⤓ .{ext}</button><FmtPick /></div>
             </div>
             {groups.length > 3 && <div style={{ display: "flex", gap: 6, margin: "4px 0" }}><button className="gbtn" onClick={() => { setTgOpen(new Set(groups.map((g) => g.t))); setTgShut(new Set()); }}>모두 펴기</button><button className="gbtn" onClick={() => { setTgOpen(new Set()); setTgShut(new Set(groups.map((g) => g.t))); }}>모두 접기</button></div>}
             {groups.length === 0 && <div style={ST.empty}>태그가 달린 줄이 없어요.</div>}
@@ -9225,6 +9260,7 @@ hr.hr-divider[data-age="3"]::after{ color:#B4493C !important; font-weight:700; }
 .brd-tag.now{ color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
 .brd-tag.old{ color:#6B5D33; background:#F2E9C9; }
 .taginner-i.brd-old{ opacity:.88; }
+.rv-bar{ display:flex; gap:8px; align-items:center; padding:6px 14px; border-bottom:1px solid var(--line); }
 .col-boards{ display:flex; gap:4px; flex-wrap:wrap; align-items:center; padding:6px 12px; border-bottom:1px solid var(--line); }
 .chipbtn.brd-now-c.on{ background:var(--accent); border-color:var(--accent); color:#fff; }
 .chipbtn.brd-old-c.on{ background:#E2D29A; border-color:#D9C98F; color:#4A3F1C; }
